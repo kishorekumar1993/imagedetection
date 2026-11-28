@@ -213,35 +213,38 @@ async function downloadAllImagesThrottled() {
 }
 
 /* ==========================================================================
-   Gemini AI Content Safety Helpers for Popup
+   AI Content Safety Helpers for Popup (Gemini & Groq Cloud)
    ========================================================================== */
 async function updatePopupGeminiStatus() {
   if (typeof GeminiSafety === 'undefined') return;
   try {
     const config = await GeminiSafety.getConfig();
+    const provider = config.provider || 'gemini';
+    const provName = provider === 'groq' ? 'Groq' : 'Gemini';
+    const provIcon = provider === 'groq' ? '⚡' : '✨';
+
     const badge = document.getElementById('popupAiBadgeText');
     if (badge) {
       if (config.apiKey) {
-        badge.textContent = 'Active';
-        badge.style.color = '#34d399';
+        badge.textContent = `${provName} ✓`;
+        badge.style.color = provider === 'groq' ? '#34d399' : '#a78bfa';
       } else {
-        badge.textContent = 'Set Key';
+        badge.textContent = `Set ${provName}`;
         badge.style.color = '#fef08a';
       }
+    }
+
+    const aiBtnText = document.getElementById('aiScanBtnText');
+    if (aiBtnText) {
+      aiBtnText.textContent = `${provIcon} ${provName} AI Full Scan (All Images)`;
     }
   } catch (e) {}
 }
 
 async function openGeminiSettingsFromPopup() {
-  if (typeof GeminiSafety === 'undefined') return;
-  const config = await GeminiSafety.getConfig();
-  const currentKey = config.apiKey || '';
-  const newKey = prompt('Enter your Google Gemini API Key:\n(Get a free key from https://aistudio.google.com/app/apikey)', currentKey);
-  if (newKey !== null) {
-    await GeminiSafety.saveConfig({ apiKey: newKey.trim() });
-    await updatePopupGeminiStatus();
-    alert(newKey.trim() ? '✅ Gemini API Key saved!' : 'Gemini API Key cleared.');
-  }
+  // Open the interactive gallery directly with the settings modal open
+  const url = chrome.runtime.getURL('gallery.html?action=settings');
+  chrome.tabs.create({ url: url });
 }
 
 async function runPopupAiSafetyScan() {
@@ -254,11 +257,14 @@ async function runPopupAiSafetyScan() {
   }
 
   const config = await GeminiSafety.getConfig();
+  const provider = config.provider || 'gemini';
+  const provName = provider === 'groq' ? 'Groq' : 'Gemini';
+
   if (!config.apiKey) {
     card.style.display = 'block';
     card.className = 'popup-ai-card popup-ai-no-key';
     card.innerHTML = `
-      <div><strong>Key Required:</strong> Add Gemini API Key to inspect for restricted categories.</div>
+      <div><strong>${provName} Key Required:</strong> Add ${provName} API Key to inspect for restricted categories.</div>
       <button id="btnSetKeyInline" style="background:#3b82f6; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:10px; cursor:pointer;">Set Key</button>
     `;
     document.getElementById('btnSetKeyInline')?.addEventListener('click', openGeminiSettingsFromPopup);

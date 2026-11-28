@@ -384,38 +384,83 @@
     </div>
   </div>
 
-  <!-- Gemini API Key Configuration Modal -->
+  <!-- AI Content Safety Configuration Modal (Gemini & Groq Cloud) -->
   <div class="modal-overlay" id="geminiSettingsModal" style="display: none;">
     <div class="gemini-settings-box">
       <div class="modal-header">
         <div class="modal-title-group">
-          <h3>✨ Gemini AI Content Safety Settings</h3>
-          <p>Enforce policy: "Do not work on websites related to Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."</p>
+          <h3>✨ AI Content Safety Settings</h3>
+          <p>Policy: "Do not work on websites related to Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."</p>
         </div>
         <button class="modal-close" id="btnCloseGeminiSettings">&times;</button>
       </div>
       <div class="gemini-settings-body">
+
+        <!-- Provider Selection Tabs -->
         <div class="setting-field">
-          <label for="geminiApiKeyInput"><strong>Google Gemini API Key:</strong></label>
-          <div class="input-with-button">
-            <input type="password" id="geminiApiKeyInput" class="text-input" placeholder="AIzaSy...">
-            <button id="btnToggleApiKeyVisibility" class="btn btn-secondary" type="button" title="Show/Hide Key">👁️</button>
+          <label><strong>Select Multimodal AI Vision Provider:</strong></label>
+          <div class="provider-radio-group">
+            <label class="provider-radio-card" id="cardProviderGemini">
+              <input type="radio" name="aiProviderRadio" id="radioProviderGemini" value="gemini" checked>
+              <div class="provider-card-content">
+                <span class="provider-title">✨ Google Gemini</span>
+                <span class="provider-subtext">gemini-3.5-flash-lite (aistudio.google.com)</span>
+              </div>
+            </label>
+            <label class="provider-radio-card" id="cardProviderGroq">
+              <input type="radio" name="aiProviderRadio" id="radioProviderGroq" value="groq">
+              <div class="provider-card-content">
+                <span class="provider-title">⚡ Groq Cloud LPU</span>
+                <span class="provider-subtext">Qwen 3.8 Multimodal Vision (console.groq.com/keys)</span>
+              </div>
+            </label>
           </div>
-          <small class="help-text">Get a free key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" style="color: #60a5fa; text-decoration: underline;">Google AI Studio</a>. Key is securely stored locally in your browser.</small>
         </div>
 
-        <div class="setting-field">
-          <label for="geminiModelSelect"><strong>Vision Model (Allowed Models):</strong></label>
-          <select id="geminiModelSelect" class="select-dropdown">
-            <option value="gemini-3.5-flash-lite" selected>gemini-3.5-flash-lite (Default: Ultra-fast & High Efficiency)</option>
-            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast & Lightweight Vision)</option>
-          </select>
+        <!-- Section 1: Google Gemini Settings -->
+        <div id="sectionGeminiSettings" class="provider-settings-panel">
+          <div class="setting-field">
+            <label for="geminiApiKeyInput"><strong>Google Gemini API Key:</strong></label>
+            <div class="input-with-button">
+              <input type="password" id="geminiApiKeyInput" class="text-input" placeholder="AIzaSy...">
+              <button id="btnToggleApiKeyVisibility" class="btn btn-secondary" type="button" title="Show/Hide Key">👁️</button>
+            </div>
+            <small class="help-text">Get a free key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" style="color: #60a5fa; text-decoration: underline;">Google AI Studio</a>. Securely stored locally.</small>
+          </div>
+
+          <div class="setting-field">
+            <label for="geminiModelSelect"><strong>Gemini Vision Model:</strong></label>
+            <select id="geminiModelSelect" class="select-dropdown">
+              <option value="gemini-3.5-flash-lite" selected>gemini-3.5-flash-lite (Default: Ultra-fast & High Efficiency)</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast & Lightweight Vision)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Section 2: Groq Cloud Settings (User Request: https://console.groq.com/keys) -->
+        <div id="sectionGroqSettings" class="provider-settings-panel" style="display: none;">
+          <div class="setting-field">
+            <label for="groqApiKeyInput"><strong>Groq Cloud API Key:</strong></label>
+            <div class="input-with-button">
+              <input type="password" id="groqApiKeyInput" class="text-input" placeholder="gsk_...">
+              <button id="btnToggleGroqKeyVisibility" class="btn btn-secondary" type="button" title="Show/Hide Key">👁️</button>
+            </div>
+            <small class="help-text">Get your Groq API key from <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" style="color: #34d399; font-weight: 600; text-decoration: underline;">https://console.groq.com/keys</a>. High-speed LPU inference.</small>
+          </div>
+
+          <div class="setting-field">
+            <label for="groqModelSelect"><strong>Groq Multimodal Vision Model (Free):</strong></label>
+            <select id="groqModelSelect" class="select-dropdown">
+              <option value="qwen/qwen3.8-27b" selected>qwen/qwen3.8-27b (Recommended: Free Multimodal Vision)</option>
+              <option value="meta-llama/llama-4-scout-17b-16e-instruct">meta-llama/llama-4-scout-17b-16e-instruct (Preview Vision)</option>
+            </select>
+          </div>
         </div>
 
         <div class="setting-field">
           <label class="checkbox-setting">
             <input type="checkbox" id="geminiAutoCheckSetting" checked>
-            <span><strong>Automatically analyze screenshot with Gemini AI whenever a screenshot is rendered</strong></span>
+            <span><strong>Automatically analyze screenshot with AI whenever a screenshot is rendered</strong></span>
           </label>
         </div>
 

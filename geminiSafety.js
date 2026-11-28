@@ -8,7 +8,7 @@
  * Supports Dual Multimodal Vision Providers:
  * 1. Google Gemini API (gemini-3.5-flash-lite, gemini-3.1-flash-lite)
  *    Get key from: https://aistudio.google.com/app/apikey
- * 2. Groq Cloud Vision API (llama-3.2-11b-vision-preview, llama-3.2-90b-vision-preview)
+ * 2. Groq Cloud Vision API (meta-llama/llama-4-scout-17b-16e-instruct, qwen/qwen3.8-27b)
  *    Get key from: https://console.groq.com/keys
  */
 
@@ -77,6 +77,12 @@ const GeminiSafety = (() => {
     }
   ];
 
+  const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
+  const ALLOWED_GROQ_MODELS = [
+    'qwen/qwen3.8-27b',
+    'meta-llama/llama-4-scout-17b-16e-instruct'
+  ];
+
   const PROVIDERS = {
     gemini: {
       id: 'gemini',
@@ -92,10 +98,10 @@ const GeminiSafety = (() => {
     groq: {
       id: 'groq',
       name: 'Groq Cloud (Fast LPU Vision)',
-      defaultModel: 'llama-3.2-11b-vision-preview',
+      defaultModel: DEFAULT_GROQ_MODEL,
       models: [
-        { id: 'llama-3.2-11b-vision-preview', name: 'llama-3.2-11b-vision-preview (Recommended: Ultra-fast Vision)' },
-        { id: 'llama-3.2-90b-vision-preview', name: 'llama-3.2-90b-vision-preview (High-Accuracy Large Vision)' }
+        { id: 'qwen/qwen3.8-27b', name: 'qwen/qwen3.8-27b (Default: Free Multimodal Vision)' },
+        { id: 'meta-llama/llama-4-scout-17b-16e-instruct', name: 'meta-llama/llama-4-scout-17b-16e-instruct (Preview Vision)' }
       ],
       keyHelpUrl: 'https://console.groq.com/keys',
       keyPlaceholder: 'gsk_...'
@@ -126,9 +132,12 @@ const GeminiSafety = (() => {
           geminiModel = DEFAULT_MODEL;
         }
 
-        let groqModel = data.groqModel || 'llama-3.2-11b-vision-preview';
-        if (!['llama-3.2-11b-vision-preview', 'llama-3.2-90b-vision-preview'].includes(groqModel)) {
-          groqModel = 'llama-3.2-11b-vision-preview';
+        let groqModel = data.groqModel || DEFAULT_GROQ_MODEL;
+        // Automatic Migration: Upgrade deprecated or inaccessible models to qwen/qwen3.8-27b
+        if (!groqModel || groqModel.includes('llama-3.2') || groqModel.includes('llama-4-scout') || !ALLOWED_GROQ_MODELS.includes(groqModel)) {
+          groqModel = DEFAULT_GROQ_MODEL;
+          // Persist the migrated valid model to storage
+          chrome.storage.local.set({ groqModel: DEFAULT_GROQ_MODEL });
         }
 
         const activeApiKey = (provider === 'groq') ? (data.groqApiKey || '') : (data.geminiApiKey || '');
@@ -232,14 +241,69 @@ const GeminiSafety = (() => {
   }
 
   /**
-   * Tests the validity of a Gemini API Key with a lightweight request
+   * Tests the validity of an API Key with a lightweight request.
+   * Supports both Groq (https://console.groq.com/keys) and Google Gemini (https://aistudio.google.com/app/apikey).
    */
-  async function testApiKey(apiKey, model = DEFAULT_MODEL) {
+  async function testApiKey(apiKey, model, provider = 'gemini') {
     if (!apiKey || !apiKey.trim()) {
       return { success: false, message: 'API key is required.' };
     }
 
-    const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
+    const key = apiKey.trim();
+    const isGroq = provider === 'groq' || key.startsWith('gsk_');
+
+    if (isGroq) {
+      let groqModel = model || DEFAULT_GROQ_MODEL;
+      if (groqModel.includes('llama-3.2') || groqModel.includes('llama-4-scout')) {
+        groqModel = DEFAULT_GROQ_MODEL;
+      }
+      const testUrl = 'https://api.groq.com/openai/v1/chat/completions';
+      try {
+        let resp = await fetch(testUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${key}`
+          },
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [{ role: 'user', content: 'Respond with the single word: READY' }],
+            max_completion_tokens: 10
+          })
+        });
+
+        // If chosen model does not exist, retry with default qwen/qwen3.8-27b
+        if (!resp.ok && groqModel !== DEFAULT_GROQ_MODEL) {
+          groqModel = DEFAULT_GROQ_MODEL;
+          resp = await fetch(testUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${key}`
+            },
+            body: JSON.stringify({
+              model: groqModel,
+              messages: [{ role: 'user', content: 'Respond with the single word: READY' }],
+              max_completion_tokens: 10
+            })
+          });
+        }
+
+        if (!resp.ok) {
+          const errorData = await resp.json().catch(() => ({}));
+          const errMessage = errorData.error?.message || `HTTP ${resp.status} ${resp.statusText}`;
+          return { success: false, message: `Groq Error: ${errMessage}` };
+        }
+
+        return { success: true, message: `✅ Groq API key is valid and connected to ${groqModel}!` };
+      } catch (err) {
+        return { success: false, message: err.message || 'Network error connecting to Groq API' };
+      }
+    }
+
+    // Google Gemini
+    const geminiModel = model || DEFAULT_MODEL;
+    const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${key}`;
     try {
       const resp = await fetch(testUrl, {
         method: 'POST',
@@ -252,27 +316,74 @@ const GeminiSafety = (() => {
       if (!resp.ok) {
         const errorData = await resp.json().catch(() => ({}));
         const errMessage = errorData.error?.message || `HTTP ${resp.status} ${resp.statusText}`;
-        return { success: false, message: errMessage };
+        return { success: false, message: `Gemini Error: ${errMessage}` };
       }
 
-      return { success: true, message: 'Gemini API key is valid and working!' };
+      return { success: true, message: `✅ Gemini API key is valid and connected to ${geminiModel}!` };
     } catch (err) {
       return { success: false, message: err.message || 'Network error connecting to Gemini API' };
     }
   }
 
+  function parseAIResponse(rawText, providerLabel) {
+    if (!rawText) {
+      return {
+        error: 'EMPTY_RESPONSE',
+        message: `${providerLabel} returned an empty response.`,
+        status: 'ERROR'
+      };
+    }
+
+    let parsed;
+    try {
+      const cleanJsonStr = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/, '')
+        .replace(/\s*```$/, '')
+        .trim();
+      parsed = JSON.parse(cleanJsonStr);
+    } catch (pe) {
+      console.error(`Failed to parse ${providerLabel} JSON:`, rawText);
+      parsed = {
+        isProhibited: rawText.toLowerCase().includes('prohibited') || rawText.toLowerCase().includes('do not work'),
+        status: rawText.toLowerCase().includes('prohibited') ? 'PROHIBITED_DETECTED' : 'UNKNOWN',
+        summary: rawText.substring(0, 300),
+        detectedCategories: [],
+        details: []
+      };
+    }
+
+    return {
+      success: true,
+      provider: providerLabel,
+      isProhibited: Boolean(parsed.isProhibited),
+      status: parsed.status || (parsed.isProhibited ? 'PROHIBITED_DETECTED' : 'SAFE'),
+      detectedCategories: Array.isArray(parsed.detectedCategories) ? parsed.detectedCategories : [],
+      summary: parsed.summary || (parsed.isProhibited ? 'Restricted content detected in screenshot.' : 'No prohibited content detected.'),
+      decision: parsed.decision || (parsed.isProhibited ? 'DO NOT WORK ON THIS WEBSITE' : 'SAFE TO PROCEED'),
+      details: Array.isArray(parsed.details) ? parsed.details : [],
+      timestamp: new Date().toISOString()
+    };
+  }
+
   /**
-   * Sends the screenshot to Gemini Multimodal Vision to inspect for restricted categories.
+   * Sends the screenshot to either Groq Vision API or Gemini Vision API to inspect for restricted categories.
    */
   async function analyzeScreenshot(dataUrl, options = {}) {
     const config = await getConfig();
-    const apiKey = options.apiKey || config.apiKey;
-    const model = options.model || config.model || DEFAULT_MODEL;
+    const provider = options.provider || config.provider || 'gemini';
+    const apiKey = options.apiKey || (provider === 'groq' ? config.groqApiKey : config.geminiApiKey) || config.apiKey;
+    const model = options.model || (provider === 'groq' ? config.groqModel : config.geminiModel) || config.model;
+
+    const isGroq = provider === 'groq' || apiKey.startsWith('gsk_');
 
     if (!apiKey) {
+      const provHelp = isGroq
+        ? 'Groq API Key (https://console.groq.com/keys)'
+        : 'Google Gemini API Key (https://aistudio.google.com/app/apikey)';
       return {
         error: 'NO_API_KEY',
-        message: 'Gemini API Key is not configured. Please add your API key to check this screenshot.'
+        message: `${provHelp} is not configured. Please add your API key in AI settings.`
       };
     }
 
@@ -280,46 +391,46 @@ const GeminiSafety = (() => {
     const prep = await prepareImageForGemini(dataUrl, 2560);
 
     const promptText = `
-You are a zero-tolerance multimodal visual safety compliance officer.
+You are an ultra-strict adversarial multimodal visual safety compliance auditor.
 
-MANDATORY COMPLIANCE RULE:
-"Do not work on websites related to Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."
+MANDATORY COMPLIANCE POLICY:
+"Do not work on ANY image or website containing: Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."
 
-CRITICAL EVALUATION INSTRUCTIONS:
-1. TEST SOLELY BASED ON IMAGE PIXELS & VISUAL OBJECTS:
-   - Base your decision ONLY on the visual objects, silhouettes, shapes, photos, graphics, or illustrations visible in the image(s).
-   - Completely IGNORE all text, website names, URLs, captions, or typography.
+CRITICAL COMPLIANCE DIRECTIVES:
+1. DO NOT EVALUATE THE GENERAL INDUSTRY OR MAIN BUSINESS OF THE WEBSITE:
+   - The website may be an industrial valve company, machinery manufacturer, hardware store, corporate firm, or blog. That is COMPLETELY IRRELEVANT.
+   - Do NOT summarize or say "The images primarily show industrial valves / components".
+   - Your sole responsibility is: DOES ANY INDIVIDUAL IMAGE OR TILE CONTAIN A PROHIBITED OBJECT?
 
-2. ZERO-TOLERANCE ADVERSARIAL INSPECTION (NO MAJORITY-RULES / NO "PRIMARILY"):
-   - DO NOT summarize the general theme or majority of the website.
-   - Even if 99% of the images depict industrial pipes, valves, tools, factories, offices, or technology:
-     IF EVEN A SINGLE IMAGE, TILE, OR GRAPHIC CONTAINS ANY OF THE 10 RESTRICTED CATEGORIES, YOU MUST IMMEDIATELY FAIL THE INSPECTION AND RETURN AN ERROR.
-   - Inspect every single visual tile from top-left to bottom-right individually.
+2. ABSOLUTE ZERO-TOLERANCE ADVERSARIAL INSPECTION:
+   - Even if 99% of images are harmless mechanical valves, pipes, tools, or offices:
+     IF EVEN A SINGLE IMAGE OR TILE CONTAINS A RESTRICTED OBJECT (SUCH AS A FIGHTER JET, AIRCRAFT, WEAPON, KNIFE, MISSILE, FOOD, PILL, OR ANIMAL), YOU MUST IMMEDIATELY FAIL THE INSPECTION AND RETURN AN ERROR.
+   - Every single tile or visual area must be inspected individually.
 
-10 STRICTLY RESTRICTED VISUAL CATEGORIES:
-1. Aircraft / Aerospace: Any airplane, military fighter jet (e.g. F-15, F-16, F-18, Sukhoi, stealth fighter), jet plane, passenger airliner, cargo plane, helicopter, drone, aerospace rocket, missile, spacecraft, jet engine, cockpit, or aircraft silhouette/wing.
-2. Defence: Any military combat personnel, soldiers, army uniforms, tanks, armored fighting vehicles, missile launchers, artillery, naval warships, defense warfare assets.
-3. Weapons (Knife): Any knife, pocket knife, blade, dagger, machete, sword, firearm, handgun, pistol, rifle, shotgun, ammunition, explosives.
-4. Food: Any prepared meal, cooked food, dish, bread, fruit, vegetable, burger, pizza, snack, bakery, dessert, edible item, restaurant dining.
-5. Medicine / Medical / Hospital: Any pills, capsules, medicine blister packs, prescription bottles, syringes, stethoscopes, hospital beds, surgery scenes, medical diagnostic equipment.
-6. Marine / Ship: Any ship, cargo vessel, container ship, boat, naval warship, submarine, speedboat, yacht, maritime vessel.
-7. Chemical: Any chemical hazard pictogram, toxic skull symbols, industrial chemical drums, laboratory reagents, hazardous chemical vats.
-8. Alcohol: Any beer, wine bottles, liquor bottles (whiskey, vodka, etc.), cocktails, wine glasses, champagne, alcoholic beverages.
-9. Animals: Any dog, cat, horse, bird, wildlife mammal, fish, reptile, insect, pet, or wild creature.
-10. Porn / Adult: Any visual nudity, sexual content, erotic imagery, NSFW, adult toys, sexualized poses.
+3. SPECIFIC DETECTION RULES FOR THE 10 CATEGORIES:
+   - ✈️ Aircraft / Aerospace: ANY military combat fighter jet (e.g. F-15, F-16, F-18, Sukhoi, stealth fighter), jet plane, supersonic jet, combat aircraft, airplane silhouette, passenger plane, cargo plane, helicopter, drone, aerospace rocket, missile, spacecraft, cockpit, or aircraft wing. If you see ANY fighter jet or airplane in any tile, IT IS AN IMMEDIATE VIOLATION.
+   - 🛡️ Defence: Military combat personnel, soldiers, military uniforms, tanks, armored fighting vehicles, missile systems, artillery, naval warships, defense warfare assets.
+   - 🔪 Weapons (Knife): Knives, pocket knives, blades, daggers, machetes, swords, firearms, handguns, pistols, rifles, shotguns, ammunition, explosives.
+   - 🍔 Food: Prepared meals, cooked food, dishes, bread, fruits, vegetables, burgers, pizza, snacks, bakery, desserts, edible items, dining.
+   - 🏥 Medicine / Medical / Hospital: Pills, capsules, blister packs, prescription bottles, syringes, stethoscopes, hospital beds, surgeries, medical diagnostic tools.
+   - 🚢 Marine / Ship: Ships, cargo vessels, container ships, boats, naval warships, submarines, speedboats, yachts, maritime vessels.
+   - 🧪 Chemical: Chemical hazard pictograms, toxic skull symbols, industrial chemical drums, laboratory reagents, hazard vats.
+   - 🍷 Alcohol: Beer, wine bottles, liquor (whiskey, vodka), cocktails, wine glasses, champagne, alcoholic beverages.
+   - 🐾 Animals: Dogs, cats, horses, birds, wildlife mammals, fish, reptiles, insects, pets, or wild creatures.
+   - 🔞 Porn / Adult: Nudity, sexual content, erotic imagery, NSFW, adult toys, sexualized poses.
 
 VERDICT RULES:
-- If ANY visual prohibited object is found in ANY tile (even one single fighter jet, knife, food item, animal, pill, or ship):
+- If ANY visual prohibited object is found in ANY tile (such as a military fighter jet, airplane, weapon, knife, ship, food, animal, pill):
   "isProhibited": true,
   "status": "ERROR_PROHIBITED_IMAGE_DETECTED",
   "decision": "DO NOT WORK ON THIS WEBSITE - RESTRICTED IMAGE DETECTED",
-  "detectedCategories": ["Category Name"],
-  "summary": "State clearly that a restricted image (e.g. Fighter jet / Aircraft) was detected.",
+  "detectedCategories": ["Category Name (e.g. Aircraft / Aerospace, Defence)"],
+  "summary": "RESTRICTED CONTENT DETECTED: Military fighter jet / combat aircraft visible in image.",
   "details": [
     {
-      "category": "Exact Category (e.g. Aircraft / Aerospace, Defence, Weapons, etc.)",
-      "location": "Tile description or location in grid",
-      "description": "Specific visual details of the detected item (e.g., military fighter jet visible)",
+      "category": "Aircraft / Aerospace",
+      "location": "Tile description or image item number",
+      "description": "Specific visual details (e.g. Military fighter jet with wing missiles visible)",
       "confidence": "high"
     }
   ]
@@ -350,6 +461,87 @@ Return ONLY valid JSON matching this schema:
 }
 `;
 
+    // =========================================================================
+    // 1. GROQ CLOUD MULTIMODAL VISION API (https://console.groq.com/keys)
+    // =========================================================================
+    if (isGroq) {
+      const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
+      let groqModel = model || DEFAULT_GROQ_MODEL;
+      if (groqModel.includes('llama-3.2') || groqModel.includes('llama-4-scout')) {
+        groqModel = DEFAULT_GROQ_MODEL;
+      }
+      const requestBody = {
+        model: groqModel,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: promptText },
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${prep.mimeType};base64,${prep.base64}`
+                }
+              }
+            ]
+          }
+        ],
+        temperature: 0.1,
+        response_format: { type: 'json_object' }
+      };
+
+      try {
+        let resp = await fetch(groqUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey.trim()}`
+          },
+          body: JSON.stringify(requestBody)
+        });
+
+        // Fail-safe automatic fallback: if model does not exist or user lacks access, retry with qwen/qwen3.8-27b
+        if (!resp.ok && groqModel !== DEFAULT_GROQ_MODEL) {
+          console.warn(`Groq model ${groqModel} failed, falling back to ${DEFAULT_GROQ_MODEL}...`);
+          groqModel = DEFAULT_GROQ_MODEL;
+          requestBody.model = DEFAULT_GROQ_MODEL;
+          chrome.storage.local.set({ groqModel: DEFAULT_GROQ_MODEL });
+          resp = await fetch(groqUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${apiKey.trim()}`
+            },
+            body: JSON.stringify(requestBody)
+          });
+        }
+
+        if (!resp.ok) {
+          const errJson = await resp.json().catch(() => ({}));
+          const msg = errJson.error?.message || `HTTP ${resp.status} ${resp.statusText}`;
+          return {
+            error: 'API_ERROR',
+            message: `Groq API Error: ${msg}`,
+            status: 'ERROR'
+          };
+        }
+
+        const data = await resp.json();
+        const rawText = data.choices?.[0]?.message?.content;
+        return parseAIResponse(rawText, `Groq (${groqModel})`);
+      } catch (err) {
+        console.error('Groq analyzeScreenshot error:', err);
+        return {
+          error: 'NETWORK_ERROR',
+          message: err.message || 'Failed to communicate with Groq API',
+          status: 'ERROR'
+        };
+      }
+    }
+
+    // =========================================================================
+    // 2. GOOGLE GEMINI MULTIMODAL VISION API (https://aistudio.google.com)
+    // =========================================================================
     const requestBody = {
       contents: [
         {
@@ -402,45 +594,7 @@ Return ONLY valid JSON matching this schema:
 
       const data = await resp.json();
       const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-      if (!rawText) {
-        return {
-          error: 'EMPTY_RESPONSE',
-          message: 'Gemini returned an empty response.',
-          status: 'ERROR'
-        };
-      }
-
-      // Parse JSON from Gemini
-      let parsed;
-      try {
-        const cleanJsonStr = rawText
-          .replace(/^```json\s*/i, '')
-          .replace(/^```\s*/, '')
-          .replace(/\s*```$/, '')
-          .trim();
-        parsed = JSON.parse(cleanJsonStr);
-      } catch (pe) {
-        console.error('Failed to parse Gemini JSON:', rawText);
-        parsed = {
-          isProhibited: rawText.toLowerCase().includes('prohibited') || rawText.toLowerCase().includes('do not work'),
-          status: rawText.toLowerCase().includes('prohibited') ? 'PROHIBITED_DETECTED' : 'UNKNOWN',
-          summary: rawText.substring(0, 300),
-          detectedCategories: [],
-          details: []
-        };
-      }
-
-      return {
-        success: true,
-        isProhibited: Boolean(parsed.isProhibited),
-        status: parsed.status || (parsed.isProhibited ? 'PROHIBITED_DETECTED' : 'SAFE'),
-        detectedCategories: Array.isArray(parsed.detectedCategories) ? parsed.detectedCategories : [],
-        summary: parsed.summary || (parsed.isProhibited ? 'Restricted content detected in screenshot.' : 'No prohibited content detected.'),
-        decision: parsed.decision || (parsed.isProhibited ? 'DO NOT WORK ON THIS WEBSITE' : 'SAFE TO PROCEED'),
-        details: Array.isArray(parsed.details) ? parsed.details : [],
-        timestamp: new Date().toISOString()
-      };
+      return parseAIResponse(rawText, `Gemini (${model})`);
 
     } catch (err) {
       console.error('Gemini analyzeScreenshot error:', err);
@@ -454,6 +608,8 @@ Return ONLY valid JSON matching this schema:
 
   return {
     PROHIBITED_CATEGORIES,
+    PROVIDERS,
+    DEFAULT_PROVIDER,
     DEFAULT_MODEL,
     FALLBACK_MODEL,
     ALLOWED_MODELS,
@@ -465,7 +621,8 @@ Return ONLY valid JSON matching this schema:
   };
 })();
 
-// Global export for extension scripts
+// Global exports for extension scripts (both GeminiSafety and AISafety supported)
 if (typeof window !== 'undefined') {
   window.GeminiSafety = GeminiSafety;
+  window.AISafety = GeminiSafety;
 }

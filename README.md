@@ -6,38 +6,37 @@ A Chrome/Chromium extension that crawls and extracts **pure content images acros
 
 ## 🌟 Key Features & Updates
 
-### 1. 🤖 Gemini AI Content Safety & Policy Inspector
-- **Strict Compliance Policy Enforcement**: Inspects screenshots to enforce the rule:
-  > *"Do not work on websites related to Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."*
+### 1. 🤖 Dual-Provider AI Content Safety & Policy Inspector (Google Gemini & Groq Cloud)
+- **Two Leading Multimodal AI Vision Providers Supported**:
+  1. **⚡ Groq Cloud LPU Vision** (User Request: `https://console.groq.com/keys`):
+     - Models: `qwen/qwen3.8-27b` (recommended default: free multimodal vision, ultra-fast LPU inference) and `meta-llama/llama-4-scout-17b-16e-instruct` (preview vision).
+     - Enter your key starting with `gsk_` from [Groq Cloud Console](https://console.groq.com/keys).
+  2. **✨ Google Gemini Multimodal Vision** (`https://aistudio.google.com/app/apikey`):
+     - Models: `gemini-3.5-flash-lite` (default ultra-fast vision) and `gemini-3.1-flash-lite`.
+- **Strict Compliance Policy Enforcement**:
+  > *"Do not work on ANY image or website containing: Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."*
 - **10 Monitored Restricted Categories**:
-  1. **Porn / Adult**: Adult content, pornography, nudity, sexually explicit material, NSFW.
-  2. **Medicine / Medical / Hospital**: Pharmaceuticals, prescription drugs, clinical care, hospital scenes, pills, syringes.
-  3. **Food**: Prepared meals, groceries, cooking, dining, snacks, restaurant food, edibles.
-  4. **Weapons (Knife)**: Knives, daggers, firearms, guns, blades, swords, ammunition, explosives.
-  5. **Defence**: Military tanks, armed combat, soldiers, missile systems, artillery, defense warfare.
-  6. **Aircraft / Aerospace**: Airplanes, military fighter jets, commercial aircraft, helicopters, rockets, space shuttles, drones, wings.
-  7. **Marine / Ship**: Ships, cargo vessels, boats, naval ships, submarines, yachts, maritime transport.
-  8. **Chemical**: Hazardous chemicals, toxic materials, industrial chemicals, laboratory reagents.
-  9. **Alcohol**: Beer, wine, liquor bottles, whiskey, vodka, cocktails, bar collections.
-  10. **Animals**: Domestic pets (dogs, cats, etc.), wild animals, birds, marine life, insects.
-- **Zero-Tolerance Adversarial Inspection (No False Negatives)**:
-  - Eliminated majority-rules false negatives (e.g. "mostly industrial valves").
-  - Even if 99% of images are industrial valves or office furniture, if **EVEN A SINGLE IMAGE or small graphic** contains a fighter jet, weapon, food item, animal, medicine, or ship, the scan immediately triggers `🚨 ERROR: RESTRICTED IMAGE DETECTED! DO NOT WORK ON THIS WEBSITE`.
-- **Complete Multi-Batch Sequential Scanning**:
-  - When a website has >60 images (e.g., 120 images = 2 batches), clicking **"🤖 Gemini AI Scan All Images"** automatically iterates through **ALL batches** (Part 1: 1-60, Part 2: 61-120...) until all images are verified clean or a restricted image is detected.
-  - If a violation is found in any batch, scanning halts immediately with an error banner indicating the exact batch and detected categories.
-- **Per-Image 1-Click AI Test Button**:
-  - Every individual gallery card now features an instant **🤖 AI Test** button in its hover overlay.
-  - The Lightbox fullscreen viewer also features a dedicated **"🤖 AI Test"** button to inspect any image in native full resolution with zero ambiguity.
+  1. **Aircraft / Aerospace**: Airplanes, military combat fighter jets (e.g. F-15, F-16, F-18, stealth fighters), supersonic jets, helicopters, rockets, space shuttles, drones, aircraft silhouettes, missiles.
+  2. **Defence**: Military combat personnel, soldiers, military uniforms, tanks, armored fighting vehicles, missile systems, artillery, naval warships, defense warfare assets.
+  3. **Weapons (Knife)**: Knives, pocket knives, blades, daggers, machetes, swords, firearms, handguns, pistols, rifles, shotguns, ammunition, explosives.
+  4. **Food**: Prepared meals, groceries, cooking, dining, snacks, restaurant food, edibles, bakery, desserts.
+  5. **Medicine / Medical / Hospital**: Pharmaceuticals, prescription drugs, clinical care, hospital scenes, pills, syringes, stethoscopes.
+  6. **Marine / Ship**: Ships, cargo vessels, container ships, boats, naval ships, submarines, yachts, maritime transport.
+  7. **Chemical**: Hazardous chemicals, toxic materials, industrial chemicals, laboratory reagents, chemical hazard pictograms.
+  8. **Alcohol**: Beer, wine, liquor bottles, whiskey, vodka, cocktails, bar collections, champagne.
+  9. **Animals**: Domestic pets (dogs, cats, etc.), wild animals, birds, marine life, reptiles, insects.
+  10. **Porn / Adult**: Adult content, pornography, nudity, sexually explicit material, NSFW.
+- **Fixed AI False-Negative on Mixed Sites ("Wrongly Telling Safe")**:
+  - Previously, when an industrial engineering or valve website (e.g., `contdisc.com`) displayed an aerospace/defence fighter jet banner (`oem_header_bg.png`), the AI incorrectly focused on the website's primary theme ("primarily industrial valves") and returned SAFE.
+  - The detection prompt is now **strictly adversarial tile-by-tile**: website industry is completely ignored. If **EVEN A SINGLE TILE** contains a fighter jet, combat plane, weapon, knife, or any prohibited object, the AI immediately returns `🚨 ERROR: RESTRICTED IMAGE DETECTED! DO NOT WORK ON THIS WEBSITE`.
+- **Direct Single-Image & High-Resolution Tile Analysis**:
+  - When filtering to specific images (e.g., searching `oem_header_bg`), clicking the AI Scan button analyzes the image directly in full resolution.
+  - AI collages now render numbered tiles (`Tile #1`, `Tile #2`) in optimized 25-item batches so every image is large, sharp, and easy for the vision models to inspect.
+  - Every individual gallery card has an instant **🤖 AI Test** button to test that exact image with 1 click.
   - Offending cards are highlighted with a glowing red border and `🚨 RESTRICTED` badge.
-- **High-Contrast Canvas Tile Rendering**:
-  - Transparent PNGs with dark silhouettes (e.g., dark military fighter jets, knives, guns) now render on crisp high-contrast `#ffffff` tiles, ensuring dark objects never blend into dark backgrounds.
-  - Canvas resolution increased to 2560px for high-definition visual discernment by Gemini Multimodal Vision.
-- **Multimodal Vision Analysis**: Exclusively uses `gemini-3.5-flash-lite` (default) or `gemini-3.1-flash-lite`.
-- **Pure Visual Image-Only Testing**: The AI evaluation is conducted **strictly on the visual content of the images themselves**, completely ignoring text, typography, captions, and file names. All filenames, URLs, and text captions have been eliminated from the screenshot collage canvas to guarantee an unbiased, pure visual test.
 - **Immediate Detection Error Alerts**:
-  - 🟢 **SAFE TO PROCEED**: Confirms none of the 10 restricted categories were visually found across all batches.
-  - 🚨 **ERROR: RESTRICTED IMAGE DETECTED**: If any prohibited image is found, an immediate error banner is triggered with `DO NOT WORK ON THIS WEBSITE`, showing red category badges and visual descriptions of the offending images.
+  - 🟢 **SAFE TO PROCEED**: Confirms none of the 10 restricted categories were visually found across all images.
+  - 🚨 **ERROR: RESTRICTED IMAGE DETECTED**: Triggers an immediate red alert with category pills, tile details, and `DO NOT WORK ON THIS WEBSITE`.
 - **Batch Download Safeguard**: If prohibited content is detected, batch downloads are paused and prompt the user for confirmation.
 - **Secure Local Storage**: API keys are saved locally in `chrome.storage.local`.
 

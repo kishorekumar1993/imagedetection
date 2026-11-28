@@ -64,6 +64,13 @@ async function checkAutoTrigger() {
     }, 450);
     return;
   }
+
+  if (urlParams.get('action') === 'settings') {
+    setTimeout(() => {
+      openGeminiSettingsModal();
+    }, 200);
+    return;
+  }
 }
 
 /* ==========================================================================
@@ -413,7 +420,21 @@ function initEventListeners() {
     }
   });
 
-  // Gemini AI Content Safety Event Listeners
+  // AI Content Safety Event Listeners (Gemini & Groq)
+  document.getElementById('radioProviderGemini')?.addEventListener('change', () => switchAiProviderUI('gemini'));
+  document.getElementById('radioProviderGroq')?.addEventListener('change', () => switchAiProviderUI('groq'));
+  document.getElementById('cardProviderGemini')?.addEventListener('click', () => {
+    const r = document.getElementById('radioProviderGemini');
+    if (r) r.checked = true;
+    switchAiProviderUI('gemini');
+  });
+  document.getElementById('cardProviderGroq')?.addEventListener('click', () => {
+    const r = document.getElementById('radioProviderGroq');
+    if (r) r.checked = true;
+    switchAiProviderUI('groq');
+  });
+  document.getElementById('btnToggleApiKeyVisibility')?.addEventListener('click', toggleApiKeyVisibility);
+  document.getElementById('btnToggleGroqKeyVisibility')?.addEventListener('click', toggleGroqKeyVisibility);
   document.getElementById('btnAiFullGalleryScan')?.addEventListener('click', triggerFullGalleryAiScan);
   document.getElementById('btnHeaderGeminiSettings')?.addEventListener('click', openGeminiSettingsModal);
   document.getElementById('btnOpenGeminiSettingsFromModal')?.addEventListener('click', openGeminiSettingsModal);
@@ -986,6 +1007,13 @@ async function createBatchScreenshotDataUrl(batchItems, batchIdx, totalBatches, 
         ctx.restore();
       } catch (e) {}
     }
+
+    // High-visibility item index label for AI vision model
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    roundRect(ctx, imgAreaX + 8, imgAreaY + 8, 80, 24, 6, true, false);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(`Tile #${globalItemIndex}`, imgAreaX + 16, imgAreaY + 24);
   }
 
   // Clean up object URLs created during batch capture
@@ -1142,6 +1170,7 @@ async function loadImageWithTimeout(url, timeoutMs = 3500) {
 
     return await new Promise((resolve) => {
       const img = new Image();
+      img.crossOrigin = 'anonymous';
       let settled = false;
       const imgTimer = setTimeout(() => {
         if (!settled) {
@@ -1454,34 +1483,72 @@ async function initGeminiAiState() {
   if (typeof GeminiSafety === 'undefined') return;
   try {
     const config = await GeminiSafety.getConfig();
-    updateHeaderGeminiStatus(config.apiKey);
+    updateHeaderGeminiStatus(config.apiKey, config.provider);
     const chk = document.getElementById('chkAutoAiScan');
     if (chk) chk.checked = config.autoCheck !== false;
   } catch (e) {
-    console.warn('Could not init Gemini AI state:', e);
+    console.warn('Could not init AI state:', e);
   }
 }
 
-function updateHeaderGeminiStatus(apiKey) {
+function updateHeaderGeminiStatus(apiKey, provider = 'gemini') {
   const statusText = document.getElementById('headerAiStatusText');
-  if (!statusText) return;
-  if (apiKey) {
-    statusText.textContent = 'Gemini AI: Active';
-    statusText.style.color = '#34d399';
-  } else {
-    statusText.textContent = 'Gemini AI: Set Key';
-    statusText.style.color = '#c4b5fd';
+  const btnScan = document.getElementById('btnAiFullGalleryScan');
+  const provName = provider === 'groq' ? 'Groq' : 'Gemini';
+  const icon = provider === 'groq' ? '⚡' : '✨';
+
+  if (statusText) {
+    if (apiKey) {
+      statusText.textContent = `AI: ${provName} (Active)`;
+      statusText.style.color = provider === 'groq' ? '#34d399' : '#a78bfa';
+    } else {
+      statusText.textContent = `AI: Set Key (${provName})`;
+      statusText.style.color = '#fef08a';
+    }
   }
+
+  if (btnScan) {
+    btnScan.innerHTML = `<span class="ai-sparkle">${icon}</span><span>${provName} AI Scan All Images</span>`;
+  }
+}
+
+function switchAiProviderUI(provider) {
+  const isGroq = provider === 'groq';
+  const cardGemini = document.getElementById('cardProviderGemini');
+  const cardGroq = document.getElementById('cardProviderGroq');
+  const secGemini = document.getElementById('sectionGeminiSettings');
+  const secGroq = document.getElementById('sectionGroqSettings');
+  const radioGemini = document.getElementById('radioProviderGemini');
+  const radioGroq = document.getElementById('radioProviderGroq');
+
+  if (cardGemini) cardGemini.classList.toggle('active', !isGroq);
+  if (cardGroq) cardGroq.classList.toggle('active', isGroq);
+  if (secGemini) secGemini.style.display = isGroq ? 'none' : 'block';
+  if (secGroq) secGroq.style.display = isGroq ? 'block' : 'none';
+  if (radioGemini) radioGemini.checked = !isGroq;
+  if (radioGroq) radioGroq.checked = isGroq;
 }
 
 async function openGeminiSettingsModal() {
   const modal = document.getElementById('geminiSettingsModal');
   if (!modal) return;
   const config = await GeminiSafety.getConfig();
-  document.getElementById('geminiApiKeyInput').value = config.apiKey || '';
-  document.getElementById('geminiModelSelect').value = config.model || GeminiSafety.DEFAULT_MODEL;
+
+  // Populate Gemini values
+  document.getElementById('geminiApiKeyInput').value = config.geminiApiKey || '';
+  document.getElementById('geminiModelSelect').value = config.geminiModel || 'gemini-3.5-flash-lite';
+
+  // Populate Groq values
+  document.getElementById('groqApiKeyInput').value = config.groqApiKey || '';
+  let activeGroqModel = config.groqModel || 'qwen/qwen3.8-27b';
+  if (activeGroqModel.includes('llama-3.2') || activeGroqModel.includes('llama-4-scout')) activeGroqModel = 'qwen/qwen3.8-27b';
+  document.getElementById('groqModelSelect').value = activeGroqModel;
+
   document.getElementById('geminiAutoCheckSetting').checked = config.autoCheck !== false;
-  
+
+  // Set active provider radio
+  switchAiProviderUI(config.provider || 'gemini');
+
   const testRes = document.getElementById('geminiKeyTestResult');
   testRes.style.display = 'none';
   testRes.className = 'key-test-result';
@@ -1495,17 +1562,31 @@ function closeGeminiSettingsModal() {
 }
 
 async function saveGeminiSettingsFromModal() {
-  const apiKey = document.getElementById('geminiApiKeyInput').value.trim();
-  const model = document.getElementById('geminiModelSelect').value;
+  const isGroq = document.getElementById('radioProviderGroq')?.checked;
+  const provider = isGroq ? 'groq' : 'gemini';
+
+  const geminiApiKey = document.getElementById('geminiApiKeyInput').value.trim();
+  const geminiModel = document.getElementById('geminiModelSelect').value;
+  const groqApiKey = document.getElementById('groqApiKeyInput').value.trim();
+  const groqModel = document.getElementById('groqModelSelect').value;
   const autoCheck = document.getElementById('geminiAutoCheckSetting').checked;
 
-  await GeminiSafety.saveConfig({ apiKey, model, autoCheck });
-  updateHeaderGeminiStatus(apiKey);
-  
+  await GeminiSafety.saveConfig({
+    provider,
+    geminiApiKey,
+    geminiModel,
+    groqApiKey,
+    groqModel,
+    autoCheck
+  });
+
+  const activeKey = isGroq ? groqApiKey : geminiApiKey;
+  updateHeaderGeminiStatus(activeKey, provider);
+
   const autoScanChk = document.getElementById('chkAutoAiScan');
   if (autoScanChk) autoScanChk.checked = autoCheck;
 
-  showToast('✅ Gemini AI Safety settings saved successfully!');
+  showToast(`✅ AI Safety settings saved (${isGroq ? 'Groq Cloud' : 'Google Gemini'})!`);
   closeGeminiSettingsModal();
 
   // If a screenshot is already active in the modal, run inspection immediately
@@ -1515,15 +1596,24 @@ async function saveGeminiSettingsFromModal() {
 }
 
 async function testGeminiSettingsKey() {
-  const apiKey = document.getElementById('geminiApiKeyInput').value.trim();
-  const model = document.getElementById('geminiModelSelect').value;
+  const isGroq = document.getElementById('radioProviderGroq')?.checked;
+  const provider = isGroq ? 'groq' : 'gemini';
+
+  const apiKey = isGroq
+    ? document.getElementById('groqApiKeyInput').value.trim()
+    : document.getElementById('geminiApiKeyInput').value.trim();
+
+  const model = isGroq
+    ? document.getElementById('groqModelSelect').value
+    : document.getElementById('geminiModelSelect').value;
+
   const testRes = document.getElementById('geminiKeyTestResult');
   const btn = document.getElementById('btnTestGeminiKey');
 
   if (!apiKey) {
     testRes.style.display = 'block';
     testRes.className = 'key-test-result error';
-    testRes.textContent = 'Please enter an API key first.';
+    testRes.textContent = `Please enter your ${isGroq ? 'Groq' : 'Gemini'} API key first.`;
     return;
   }
 
@@ -1533,9 +1623,9 @@ async function testGeminiSettingsKey() {
   testRes.className = 'key-test-result';
   testRes.style.background = '#1e293b';
   testRes.style.color = '#93c5fd';
-  testRes.textContent = 'Connecting to Google Gemini API...';
+  testRes.textContent = `Connecting to ${isGroq ? 'Groq Cloud (api.groq.com)' : 'Google Gemini API'}...`;
 
-  const res = await GeminiSafety.testApiKey(apiKey, model);
+  const res = await GeminiSafety.testApiKey(apiKey, model, provider);
   btn.disabled = false;
   btn.textContent = '🔍 Test Key Connection';
 
@@ -1550,6 +1640,12 @@ async function testGeminiSettingsKey() {
 
 function toggleApiKeyVisibility() {
   const input = document.getElementById('geminiApiKeyInput');
+  if (!input) return;
+  input.type = input.type === 'password' ? 'text' : 'password';
+}
+
+function toggleGroqKeyVisibility() {
+  const input = document.getElementById('groqApiKeyInput');
   if (!input) return;
   input.type = input.type === 'password' ? 'text' : 'password';
 }
@@ -1708,15 +1804,20 @@ async function triggerFullGalleryAiScan() {
   }
 
   const config = await GeminiSafety.getConfig();
+  const provider = config.provider || 'gemini';
+  const provLabel = provider === 'groq' ? 'Groq' : 'Gemini';
+  const provIcon = provider === 'groq' ? '⚡' : '✨';
+  const provHelpUrl = provider === 'groq' ? 'https://console.groq.com/keys' : 'https://aistudio.google.com/app/apikey';
+
   if (!config.apiKey) {
     banner.style.display = 'block';
     card.innerHTML = `
       <div class="ai-card-no-key">
         <div class="msg-left">
-          <span style="font-size: 18px;">✨</span>
+          <span style="font-size: 18px;">${provIcon}</span>
           <div>
-            <strong>Google Gemini API Key Required:</strong>
-            <span>Add your free Gemini API key to run AI content safety checks for restricted categories (Porn, Medical, Food, Weapons, Defence, Aircraft, Marine, Chemical, Alcohol, Animals).</span>
+            <strong>${provLabel} API Key Required:</strong>
+            <span>Add your ${provLabel} API key (${provHelpUrl}) to run AI content safety checks for restricted categories (Porn, Medical, Food, Weapons, Defence, Aircraft, Marine, Chemical, Alcohol, Animals).</span>
           </div>
         </div>
         <button id="btnPromptSetKeyBanner" class="btn btn-secondary" style="font-size: 11px; padding: 6px 12px;">⚙️ Configure API Key</button>
@@ -1732,7 +1833,8 @@ async function triggerFullGalleryAiScan() {
   const targetImages = hasActiveFilter ? filteredImages : allImages;
   const filterDesc = hasActiveFilter ? ` (${filteredImages.length} filtered items)` : '';
 
-  const batchSize = 60;
+  // For high visual fidelity, scan in batches of 25 (or single image directly if 1 item)
+  const batchSize = 25;
   const totalBatches = Math.max(1, Math.ceil(targetImages.length / batchSize));
 
   banner.style.display = 'block';
@@ -1741,13 +1843,14 @@ async function triggerFullGalleryAiScan() {
   const aiHeaderBtn = document.getElementById('btnAiFullGalleryScan');
   if (aiHeaderBtn) {
     aiHeaderBtn.disabled = true;
-    aiHeaderBtn.innerHTML = '<span class="ai-sparkle">⏳</span><span>Analyzing Images...</span>';
+    aiHeaderBtn.innerHTML = `<span class="ai-sparkle">⏳</span><span>Analyzing with ${provLabel}...</span>`;
   }
 
   try {
     let prohibitedResult = null;
     let failedBatchNum = 1;
     let failedItemsRange = '';
+    let failedItemsList = [];
 
     for (let b = 0; b < totalBatches; b++) {
       const startIdx = b * batchSize;
@@ -1759,7 +1862,7 @@ async function triggerFullGalleryAiScan() {
         <div class="ai-card-loading">
           <div class="ai-spinner-small"></div>
           <div>
-            <strong>🤖 Gemini AI (${escapeHtml(config.model)}) scanning Batch ${b + 1} of ${totalBatches}${filterDesc} (Items ${startNum} - ${endNum})...</strong>
+            <strong>${provIcon} ${provLabel} AI (${escapeHtml(config.model)}) scanning Batch ${b + 1} of ${totalBatches}${filterDesc} (Items ${startNum} - ${endNum})...</strong>
             <div style="font-size: 11px; color: #a5b4fc; margin-top: 2px;">
               Strict Visual Policy Check: 🔞 Porn, 🏥 Medical, 🍔 Food, 🔪 Weapons, 🛡️ Defence, ✈️ Aircraft (Fighter Jets), 🚢 Marine, 🧪 Chemical, 🍷 Alcohol, 🐾 Animals.
             </div>
@@ -1767,22 +1870,31 @@ async function triggerFullGalleryAiScan() {
         </div>
       `;
 
-      // Render high-contrast 60-image batch screenshot
-      const dataUrl = await createBatchScreenshotDataUrl(scanItems, b, totalBatches, startNum, endNum);
-      activeScreenshotDataUrl = dataUrl;
-
-      // Inspect with Gemini Multimodal Vision
-      const result = await GeminiSafety.analyzeScreenshot(dataUrl, {
-        apiKey: config.apiKey,
-        model: config.model
-      });
+      let result;
+      if (scanItems.length === 1) {
+        // High fidelity: test the single image directly in full resolution!
+        result = await GeminiSafety.analyzeScreenshot(scanItems[0].url, {
+          apiKey: config.apiKey,
+          model: config.model,
+          provider: provider
+        });
+      } else {
+        // Render high-contrast batch screenshot collage
+        const dataUrl = await createBatchScreenshotDataUrl(scanItems, b, totalBatches, startNum, endNum);
+        activeScreenshotDataUrl = dataUrl;
+        result = await GeminiSafety.analyzeScreenshot(dataUrl, {
+          apiKey: config.apiKey,
+          model: config.model,
+          provider: provider
+        });
+      }
 
       lastAiAssessment = result;
 
       if (result.error) {
         card.innerHTML = `
           <div class="ai-card-error">
-            <div><strong>Gemini AI Scan Error on Part ${b + 1}:</strong> ${escapeHtml(result.message)}</div>
+            <div><strong>${provLabel} AI Scan Error on Part ${b + 1}:</strong> ${escapeHtml(result.message)}</div>
             <button id="btnRetryAiBanner" class="btn btn-secondary" style="font-size: 11px; padding: 4px 8px;">🔄 Retry Scan</button>
           </div>
         `;
@@ -1794,6 +1906,12 @@ async function triggerFullGalleryAiScan() {
         prohibitedResult = result;
         failedBatchNum = b + 1;
         failedItemsRange = `${startNum} - ${endNum}`;
+        failedItemsList = scanItems;
+        // Highlight violating cards
+        scanItems.forEach(item => {
+          const cardEl = document.querySelector(`.gallery-card[data-id="${item.id}"]`);
+          if (cardEl) cardEl.classList.add('danger-flagged');
+        });
         break; // ZERO TOLERANCE: Halt scan immediately on first detected violation!
       }
     }
@@ -1839,7 +1957,7 @@ async function triggerFullGalleryAiScan() {
       `;
 
       document.getElementById('btnViewAiScreenshot')?.addEventListener('click', openScreenshotModal);
-      showToast('🚨 ERROR: Restricted category image detected visually! Do not work on this website.');
+      showToast(`🚨 ERROR: Prohibited [${(prohibitedResult.detectedCategories || []).join(', ')}] detected visually! Do not work on this website.`);
 
     } else {
       // ALL BATCHES CLEAN & SAFE
@@ -1861,20 +1979,20 @@ async function triggerFullGalleryAiScan() {
       document.getElementById('btnCloseAiBanner')?.addEventListener('click', () => {
         banner.style.display = 'none';
       });
-      showToast(`✅ Gemini AI Safety Check: All ${targetImages.length} images 100% clean! Safe to proceed.`);
+      showToast(`✅ ${provLabel} AI Safety Check: All ${targetImages.length} images 100% clean! Safe to proceed.`);
     }
 
   } catch (err) {
     console.error('triggerFullGalleryAiScan error:', err);
     card.innerHTML = `
       <div class="ai-card-error">
-        <div><strong>Error running Gemini inspection:</strong> ${escapeHtml(err.message)}</div>
+        <div><strong>Error running ${provLabel} inspection:</strong> ${escapeHtml(err.message)}</div>
       </div>
     `;
   } finally {
     if (aiHeaderBtn) {
       aiHeaderBtn.disabled = false;
-      aiHeaderBtn.innerHTML = '<span class="ai-sparkle">✨</span><span>🤖 Gemini AI Scan All Images</span>';
+      aiHeaderBtn.innerHTML = `<span class="ai-sparkle">${provIcon}</span><span>${provLabel} AI Scan All Images</span>`;
     }
   }
 }
@@ -1887,12 +2005,16 @@ async function testSingleImageWithAi(img, cardEl) {
   if (!img || !img.url) return;
 
   const config = await GeminiSafety.getConfig();
+  const provider = config.provider || 'gemini';
+  const provLabel = provider === 'groq' ? 'Groq' : 'Gemini';
+  const provIcon = provider === 'groq' ? '⚡' : '🤖';
+
   if (!config.apiKey) {
     openGeminiSettingsModal();
     return;
   }
 
-  showToast(`🤖 Gemini AI analyzing: ${img.filename}...`);
+  showToast(`${provIcon} ${provLabel} AI analyzing: ${img.filename}...`);
   const banner = document.getElementById('galleryAiStatusBanner');
   const card = document.getElementById('galleryAiStatusCard');
 
@@ -1902,7 +2024,7 @@ async function testSingleImageWithAi(img, cardEl) {
       <div class="ai-card-loading">
         <div class="ai-spinner-small"></div>
         <div>
-          <strong>🤖 Gemini AI (${escapeHtml(config.model)}) analyzing single image: ${escapeHtml(img.filename)}...</strong>
+          <strong>${provIcon} ${provLabel} AI (${escapeHtml(config.model)}) analyzing single image: ${escapeHtml(img.filename)}...</strong>
           <div style="font-size: 11px; color: #a5b4fc; margin-top: 2px;">
             Checking for: 🔞 Porn, 🏥 Medical, 🍔 Food, 🔪 Weapons, 🛡️ Defence, ✈️ Aircraft, 🚢 Marine, 🧪 Chemical, 🍷 Alcohol, 🐾 Animals.
           </div>
@@ -1915,14 +2037,15 @@ async function testSingleImageWithAi(img, cardEl) {
   try {
     const result = await GeminiSafety.analyzeScreenshot(img.url, {
       apiKey: config.apiKey,
-      model: config.model
+      model: config.model,
+      provider: provider
     });
 
     if (result.error) {
       if (card) {
         card.innerHTML = `
           <div class="ai-card-error">
-            <div><strong>Gemini AI Error:</strong> ${escapeHtml(result.message)}</div>
+            <div><strong>${provLabel} AI Error:</strong> ${escapeHtml(result.message)}</div>
           </div>
         `;
       }
