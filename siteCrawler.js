@@ -1,0 +1,564 @@
+/**
+ * Multi-Page Website Deep Crawler Engine
+ * Discovers internal links and crawls all subpages across the entire website domain to extract clean images.
+ */
+
+class WebsiteCrawler {
+  constructor(options = {}) {
+    this.maxPages = options.maxPages || 20;
+    this.concurrency = options.concurrency || 3;
+    this.timeoutMs = options.timeoutMs || 6000;
+    this.onProgress = options.onProgress || (() => {});
+    this.onPageDiscovered = options.onPageDiscovered || (() => {});
+    this.onImageFound = options.onImageFound || (() => {});
+    
+    this.visitedUrls = new Set();
+    this.queue = [];
+    this.imagesMap = new Map();
+    this.dedupKeysMap = new Map();
+    this.coreNamesMap = new Map();
+    this.isCrawling = false;
+    this.abortController = null;
+    this.activeWorkers = 0;
+    this.baseOrigin = '';
+    this.startUrl = '';
+  }
+
+  // Regex patterns to filter out logos, labels, badges, social media (LinkedIn, FB), icons, and tracking pixels
+  static JUNK_REGEX = /(logo|logos|brand|brand-logo|site-logo|header-logo|footer-logo|nav-logo|svg-logo|label|labels|badge|badges|tag|tags|sticker|stickers|ribbon|trust-seal|trust-badge|guarantee|certified|award|rating|star|stars|payment|visa|mastercard|paypal|amex|stripe|apple-pay|google-pay|icon|icons|favicon|apple-touch-icon|sprite|glyph|chevron|arrow-down|arrow-up|arrow-left|arrow-right|close-icon|search-icon|magnifier|menu-icon|hamburger|loader|spinner|avatar-placeholder|1x1|spacer|pixel\.gif|blank\.gif|beacon|facebook|fb-icon|fb_icon|fb\.png|fb\.svg|fbicon|linkedin|lnkd|twitter|twtr|instagram|insta|tiktok|pinterest|youtube|whatsapp|telegram|share-btn|social-icon|social_icon|social-media|follow-us)/i;
+
+  static BLOCKED_DOMAINS = [
+    'facebook.com', 'fbcdn.net', 'facebook.net',
+    'linkedin.com', 'licdn.com',
+    'twitter.com', 'twimg.com', 'x.com',
+    'instagram.com', 'cdninstagram.com',
+    'pinterest.com', 'pinimg.com',
+    'youtube.com', 'ytimg.com',
+    'tiktok.com', 'tiktokcdn.com',
+    'whatsapp.com', 'telegram.org',
+    'google-analytics.com', 'googletagmanager.com', 'doubleclick.net'
+  ];
+
+  static IGNORE_EXTENSIONS = /\.(pdf|zip|rar|tar|gz|exe|dmg|mp3|mp4|avi|mov|wmv|wav|ogg|docx?|xlsx?|pptx?|css|js|json|xml|txt)$/i;
+
+  getBestCandidateFromSrcset(srcsetStr) {
+    if (!srcsetStr) return null;
+    try {
+      const candidates = srcsetStr.split(',').map(s => {
+        const parts = s.trim().split(/\s+/);
+        const url = parts[0];
+        let score = 0;
+        if (parts[1]) {
+          if (parts[1].endsWith('w')) score = parseInt(parts[1], 10) || 0;
+          else if (parts[1].endsWith('x')) score = (parseFloat(parts[1]) || 1) * 1000;
+        }
+        return { url, score };
+      }).filter(c => c.url);
+      candidates.sort((a, b) => b.score - a.score);
+      return candidates[0]?.url || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  getResolutionScore(url, w, h) {
+    const dim = (w || 0) * (h || 0);
+    if (dim > 0) return dim;
+    try {
+      const u = new URL(url, this.startUrl);
+      const qw = parseInt(u.searchParams.get('w') || u.searchParams.get('width') || u.searchParams.get('size') || '0', 10);
+      const qh = parseInt(u.searchParams.get('h') || u.searchParams.get('height') || '0', 10);
+      if (qw > 0 && qh > 0) return qw * qh;
+      if (qw > 0) return qw * qw;
+    } catch (e) {}
+    return url ? url.length : 1;
+  }
+
+  getDeduplicationKey(url) {
+    if (!url) return '';
+    try {
+      let parsed;
+      try {
+        parsed = new URL(url, this.startUrl);
+      } catch (e) {
+        return url.split('?')[0].replace(/\.[a-zA-Z0-9]+$/, '').toLowerCase();
+      }
+
+      // 1. Unwrap image proxy parameters (Next.js, Cloudflare, etc.)
+      const proxyUrl = parsed.searchParams.get('url') || parsed.searchParams.get('src') || parsed.searchParams.get('image');
+      if (proxyUrl && (proxyUrl.startsWith('/') || proxyUrl.startsWith('http'))) {
+        return this.getDeduplicationKey(proxyUrl);
+      }
+
+      const cdnCgiMatch = parsed.pathname.match(/\/cdn-cgi\/image\/[^/]+?\/(https?:\/\/.+)/i);
+      if (cdnCgiMatch && cdnCgiMatch[1]) {
+        return this.getDeduplicationKey(cdnCgiMatch[1]);
+      }
+
+      let cleanPath = parsed.pathname;
+
+      // Cloudinary & Wix path transformations
+      cleanPath = cleanPath.replace(/\/image\/upload\/[^/]+\/(?:v\d+\/)?/i, '/');
+      cleanPath = cleanPath.replace(/\/v1\/fill\/[^/]+\//i, '/');
+
+      // Strip dimension suffixes
+      cleanPath = cleanPath.replace(/[-_]\d+x\d+(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/[-_]\d+x(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/[-_]x\d+(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/[-_]\d+w(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/[-_]\d+h(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/[-_]\d+px(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/@\d+(\.\d+)?x(?=\.[a-zA-Z0-9]+$|$)/i, '');
+
+      // Strip size words
+      cleanPath = cleanPath.replace(/[-_](thumb|thumbnail|thumbs|small|mini|medium|med|large|big|huge|grande|compact|original|orig|master|preview|prev|full|scaled|scale|zoom|hires|hi-res|retina|opt|optimized|compressed)(?=\.[a-zA-Z0-9]+$|$)/i, '');
+
+      // Strip hashes & timestamps
+      cleanPath = cleanPath.replace(/[-_][a-f0-9]{7,32}(?=\.[a-zA-Z0-9]+$|$)/i, '');
+      cleanPath = cleanPath.replace(/[-_]v\d+(?=\.[a-zA-Z0-9]+$|$)/i, '');
+
+      const pathNoExt = cleanPath.replace(/\.[a-zA-Z0-9]+$/, '');
+
+      // Strip subdomains
+      let host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      host = host.replace(/^(cdn|images|media|img|static|assets|upload|files)\d*\./, '');
+
+      return (host + pathNoExt).toLowerCase();
+    } catch (e) {
+      return url.split('?')[0].replace(/\.[a-zA-Z0-9]+$/, '').toLowerCase();
+    }
+  }
+
+  getCoreFilenameKey(url, fallback) {
+    if (!url) return null;
+    try {
+      let clean = url.split('?')[0].split('#')[0];
+      let parts = clean.split('/');
+      let last = parts.pop() || parts.pop() || '';
+      if (!last && fallback) last = fallback;
+      let name = decodeURIComponent(last).toLowerCase().replace(/\.[a-zA-Z0-9]+$/, '');
+
+      name = name.replace(/[-_]\d+x\d+$/i, '');
+      name = name.replace(/[-_]\d+x$/i, '');
+      name = name.replace(/[-_]x\d+$/i, '');
+      name = name.replace(/[-_]\d+w$/i, '');
+      name = name.replace(/[-_]\d+h$/i, '');
+      name = name.replace(/[-_]\d+px$/i, '');
+      name = name.replace(/@\d+(\.\d+)?x$/i, '');
+      name = name.replace(/[-_](thumb|thumbnail|small|medium|large|grande|compact|original|master|preview|scaled|zoom|hires|full)$/i, '');
+      name = name.replace(/[-_][a-f0-9]{7,32}$/i, '');
+      name = name.trim().replace(/^[-_]+|[-_]+$/g, '');
+
+      const GENERIC_NAMES = new Set([
+        'image', 'img', 'photo', 'picture', 'pic', 'bg', 'background', 'banner', 'hero',
+        'slide', 'slider', 'thumb', 'thumbnail', 'icon', 'logo', 'default', 'sample',
+        'item', 'product', 'media', 'upload', 'asset', '1', '2', '3', '4', '5', '01', '02', '03'
+      ]);
+
+      if (!name || name.length < 4 || GENERIC_NAMES.has(name) || /^\d+$/.test(name)) {
+        return null;
+      }
+
+      return name;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  normalizeUrl(rawUrl, base) {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.startsWith('javascript:') || trimmed.startsWith('mailto:') || trimmed.startsWith('tel:') || trimmed.startsWith('#')) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed, base);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      // Strip hash fragments
+      parsed.hash = '';
+      return parsed.href;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  isSameOrigin(urlStr) {
+    try {
+      const parsed = new URL(urlStr);
+      return parsed.origin === this.baseOrigin;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  shouldCrawlLink(urlStr) {
+    if (!urlStr) return false;
+    if (this.visitedUrls.has(urlStr) || this.queue.includes(urlStr)) return false;
+    if (!this.isSameOrigin(urlStr)) return false;
+    if (WebsiteCrawler.IGNORE_EXTENSIONS.test(urlStr.split('?')[0])) return false;
+    
+    // Avoid auth/logout/cart loops
+    const lower = urlStr.toLowerCase();
+    if (lower.includes('/logout') || lower.includes('/login') || lower.includes('/signin') || lower.includes('/signup') || lower.includes('/cart') || lower.includes('/checkout')) {
+      return false;
+    }
+    return true;
+  }
+
+  isBlockedImage(url, alt = '', width = 0, height = 0) {
+    if (!url) return true;
+    if (url.startsWith('data:image') && url.length < 180) return true;
+
+    try {
+      const parsed = new URL(url, this.startUrl);
+      const host = parsed.hostname.toLowerCase();
+      if (WebsiteCrawler.BLOCKED_DOMAINS.some(d => host.includes(d))) return true;
+    } catch (e) {}
+
+    const clean = url.split('?')[0].toLowerCase();
+    if (WebsiteCrawler.JUNK_REGEX.test(clean)) return true;
+    if (alt && WebsiteCrawler.JUNK_REGEX.test(alt)) return true;
+
+    // Small icons or tracking pixels
+    if (width > 0 && height > 0) {
+      if (width <= 55 || height <= 55) return true;
+    }
+    return false;
+  }
+
+  getImageExtension(url) {
+    if (!url) return 'image';
+    if (url.startsWith('data:image/svg')) return 'svg';
+    if (url.startsWith('data:image/png')) return 'png';
+    if (url.startsWith('data:image/jpeg') || url.startsWith('data:image/jpg')) return 'jpg';
+    if (url.startsWith('data:image/webp')) return 'webp';
+    if (url.startsWith('data:image/gif')) return 'gif';
+    if (url.startsWith('data:image/avif')) return 'avif';
+
+    try {
+      const clean = url.split('?')[0].split('#')[0];
+      const match = clean.match(/\.([a-zA-Z0-9]+)$/);
+      if (match && match[1]) {
+        const ext = match[1].toLowerCase();
+        if (['jpg', 'jpeg', 'png', 'webp', 'svg', 'gif', 'avif', 'bmp'].includes(ext)) {
+          return ext === 'jpeg' ? 'jpg' : ext;
+        }
+      }
+    } catch (e) {}
+    return 'image';
+  }
+
+  getFilename(url, fallback = 'image') {
+    if (!url) return fallback;
+    if (url.startsWith('data:')) return `${fallback}.${this.getImageExtension(url)}`;
+    try {
+      const clean = url.split('?')[0].split('#')[0];
+      const parts = clean.split('/');
+      const last = parts.pop() || parts.pop();
+      if (last && last.length < 80) return decodeURIComponent(last);
+    } catch (e) {}
+    return fallback;
+  }
+
+  /**
+   * Extracts clean content images and internal links from a parsed DOM Document
+   */
+  extractFromDocument(doc, pageUrl) {
+    const pageTitle = doc.title || pageUrl;
+    const discoveredLinks = [];
+    const newImages = [];
+
+    // 1. Extract clean images from <img>
+    const imgs = doc.querySelectorAll('img');
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+
+      // Skip slider / carousel cloned duplicate elements (Slick, Swiper, Owl, Splide, Glide)
+      if (img.closest && img.closest('.slick-cloned, .swiper-slide-duplicate, .owl-item.cloned, .splide__slide--clone, .glide__slide--clone, [data-clone]')) {
+        continue;
+      }
+
+      const alt = img.getAttribute('alt') || '';
+      const w = parseInt(img.getAttribute('width')) || img.naturalWidth || 0;
+      const h = parseInt(img.getAttribute('height')) || img.naturalHeight || 0;
+
+      // Drop micro icons / spacer bullets
+      if ((w > 0 && w <= 60) || (h > 0 && h <= 60)) continue;
+
+      // Extract all candidate image URLs across all lazy-loading attributes
+      const candidates = [];
+      const lazyAttrs = [
+        'data-zoom-src', 'data-zoom-image', 'data-large', 'data-large-img-url',
+        'data-high-res', 'data-hi-res-src', 'data-master', 'data-full-url',
+        'data-full', 'data-big', 'data-original', 'data-src', 'data-lazy-src',
+        'data-url', 'data-pk-src', 'data-fallback-src', 'data-pin-media',
+        'data-original-src', 'lazy-src', 'data-src-retina', 'data-img-url', 'data-image', 'data-asset-url'
+      ];
+      for (const attr of lazyAttrs) {
+        const val = img.getAttribute(attr);
+        if (val) candidates.push({ url: val, priority: 3 });
+      }
+
+      const srcset = img.getAttribute('srcset') || img.getAttribute('data-srcset');
+      if (srcset) {
+        const best = this.getBestCandidateFromSrcset(srcset);
+        if (best) candidates.push({ url: best, priority: 2 });
+      }
+
+      const src = img.getAttribute('src');
+      if (src) candidates.push({ url: src, priority: 1 });
+
+      // Sort to pick single highest-resolution master candidate
+      candidates.sort((a, b) => {
+        const scoreB = this.getResolutionScore(b.url, w, h) + (b.priority * 200);
+        const scoreA = this.getResolutionScore(a.url, w, h) + (a.priority * 200);
+        return scoreB - scoreA;
+      });
+
+      if (candidates.length === 0) continue;
+      const bestCandidate = candidates[0].url;
+
+      const absUrl = this.normalizeUrl(bestCandidate, pageUrl);
+      if (absUrl && !this.isBlockedImage(absUrl, alt, w, h)) {
+        // Tier 1: Canonical URL path deduplication
+        const dedupKey = this.getDeduplicationKey(absUrl);
+        if (this.dedupKeysMap.has(dedupKey)) {
+          const existing = this.dedupKeysMap.get(dedupKey);
+          const curScore = this.getResolutionScore(absUrl, w, h);
+          const exScore = this.getResolutionScore(existing.url, existing.width, existing.height);
+          if (curScore > exScore) {
+            existing.url = absUrl;
+            existing.width = w || existing.width;
+            existing.height = h || existing.height;
+            existing.format = this.getImageExtension(absUrl);
+            existing.pageUrl = pageUrl;
+          }
+          continue; // Skip duplicate!
+        }
+
+        // Tier 2: Core filename deduplication (catches duplicates loaded across subfolders/CDN)
+        const ext = this.getImageExtension(absUrl);
+        const fname = this.getFilename(absUrl, alt || `img_${this.imagesMap.size + 1}`);
+        const coreName = this.getCoreFilenameKey(absUrl, fname);
+        if (coreName && this.coreNamesMap.has(coreName)) {
+          const existing = this.coreNamesMap.get(coreName);
+          const curScore = this.getResolutionScore(absUrl, w, h);
+          const exScore = this.getResolutionScore(existing.url, existing.width, existing.height);
+          if (curScore > exScore) {
+            existing.url = absUrl;
+            existing.width = w || existing.width;
+            existing.height = h || existing.height;
+            existing.format = ext;
+            existing.filename = fname;
+            existing.pageUrl = pageUrl;
+          }
+          continue; // Skip repetitive duplicate!
+        }
+
+        if (this.imagesMap.has(absUrl)) continue;
+
+        const item = {
+          id: 'img_' + Math.random().toString(36).substring(2, 9),
+          url: absUrl,
+          type: 'img',
+          format: ext,
+          filename: fname,
+          alt: alt || fname,
+          width: w,
+          height: h,
+          pageUrl: pageUrl,
+          pageTitle: pageTitle
+        };
+        this.imagesMap.set(absUrl, item);
+        this.dedupKeysMap.set(dedupKey, item);
+        if (coreName) {
+          this.coreNamesMap.set(coreName, item);
+        }
+        newImages.push(item);
+      }
+    }
+
+    // 2. Extract background images from visual containers
+    const bgTargets = doc.querySelectorAll('[style*="background"], header, section, article, main, .hero, .banner, .gallery, .slider');
+    for (let i = 0; i < bgTargets.length; i++) {
+      const style = bgTargets[i].getAttribute('style') || '';
+      const matches = style.match(/url\((['"]?)(.*?)\1\)/g);
+      if (matches) {
+        for (const m of matches) {
+          const clean = m.replace(/^url\((['"]?)/, '').replace(/(['"]?)\)$/, '').trim();
+          const absUrl = this.normalizeUrl(clean, pageUrl);
+          if (absUrl && !absUrl.startsWith('data:image/svg') && !this.isBlockedImage(absUrl)) {
+            const dedupKey = this.getDeduplicationKey(absUrl);
+            if (this.dedupKeysMap.has(dedupKey) || this.imagesMap.has(absUrl)) continue;
+
+            const item = {
+              id: 'img_' + Math.random().toString(36).substring(2, 9),
+              url: absUrl,
+              type: 'background',
+              format: this.getImageExtension(absUrl),
+              filename: this.getFilename(absUrl, `bg_${this.imagesMap.size + 1}`),
+              alt: 'Background image',
+              width: 0,
+              height: 0,
+              pageUrl: pageUrl,
+              pageTitle: pageTitle
+            };
+            this.imagesMap.set(absUrl, item);
+            this.dedupKeysMap.set(dedupKey, item);
+            newImages.push(item);
+          }
+        }
+      }
+    }
+
+    // 3. Extract internal links for deep crawling
+    const anchors = doc.querySelectorAll('a[href]');
+    for (let i = 0; i < anchors.length; i++) {
+      const href = anchors[i].getAttribute('href');
+      const absUrl = this.normalizeUrl(href, pageUrl);
+      if (this.shouldCrawlLink(absUrl)) {
+        discoveredLinks.push(absUrl);
+      }
+    }
+
+    return { newImages, discoveredLinks, pageTitle };
+  }
+
+  /**
+   * Starts crawling the website starting from startUrl
+   */
+  async start(startUrl, initialImages = []) {
+    this.startUrl = startUrl;
+    try {
+      this.baseOrigin = new URL(startUrl).origin;
+    } catch (e) {
+      console.error('Invalid start URL for website crawl:', startUrl);
+      return [];
+    }
+
+    this.isCrawling = true;
+    this.abortController = new AbortController();
+    this.visitedUrls.clear();
+    this.queue = [startUrl];
+    this.imagesMap.clear();
+    this.dedupKeysMap.clear();
+    this.coreNamesMap.clear();
+
+    // Populate initial images if already crawled from active tab with multi-tier deduplication
+    if (initialImages && initialImages.length > 0) {
+      initialImages.forEach(img => {
+        const k = this.getDeduplicationKey(img.url);
+        const fname = img.filename || this.getFilename(img.url);
+        const core = this.getCoreFilenameKey(img.url, fname);
+        if (!this.dedupKeysMap.has(k) && (!core || !this.coreNamesMap.has(core))) {
+          this.imagesMap.set(img.url, img);
+          this.dedupKeysMap.set(k, img);
+          if (core) this.coreNamesMap.set(core, img);
+        }
+      });
+    }
+
+    this.onProgress({
+      visitedCount: 0,
+      queueLength: this.queue.length,
+      currentUrl: startUrl,
+      totalImagesFound: this.dedupKeysMap.size,
+      status: 'started'
+    });
+
+    // Run concurrent worker pool
+    const workers = [];
+    for (let i = 0; i < this.concurrency; i++) {
+      workers.push(this.workerLoop());
+    }
+
+    await Promise.all(workers);
+    this.isCrawling = false;
+
+    this.onProgress({
+      visitedCount: this.visitedUrls.size,
+      queueLength: 0,
+      currentUrl: 'Complete',
+      totalImagesFound: this.dedupKeysMap.size,
+      status: 'finished'
+    });
+
+    return Array.from(new Map(Array.from(this.dedupKeysMap.values()).map(x => [x.id, x])).values());
+  }
+
+  async workerLoop() {
+    const parser = new DOMParser();
+
+    while (this.isCrawling && this.queue.length > 0 && this.visitedUrls.size < this.maxPages) {
+      const nextUrl = this.queue.shift();
+      if (!nextUrl || this.visitedUrls.has(nextUrl)) continue;
+
+      this.visitedUrls.add(nextUrl);
+
+      this.onProgress({
+        visitedCount: this.visitedUrls.size,
+        queueLength: this.queue.length,
+        currentUrl: nextUrl,
+        totalImagesFound: this.imagesMap.size,
+        status: 'crawling'
+      });
+
+      try {
+        const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+        const combinedSignal = this.abortController?.signal;
+
+        const response = await fetch(nextUrl, {
+          signal: combinedSignal,
+          headers: {
+            'Accept': 'text/html,application/xhtml+xml',
+            'Cache-Control': 'no-cache'
+          }
+        });
+
+        if (!response.ok) continue;
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('text/html')) continue;
+
+        const html = await response.text();
+        const doc = parser.parseFromString(html, 'text/html');
+
+        const { newImages, discoveredLinks, pageTitle } = this.extractFromDocument(doc, nextUrl);
+
+        // Notify page discovery
+        this.onPageDiscovered({
+          url: nextUrl,
+          title: pageTitle,
+          newImagesCount: newImages.length,
+          totalImages: this.imagesMap.size
+        });
+
+        // Add newly discovered same-origin links to the queue (if under maxPages cap)
+        for (const link of discoveredLinks) {
+          if (this.queue.length + this.visitedUrls.size < this.maxPages * 2) {
+            if (this.shouldCrawlLink(link)) {
+              this.queue.push(link);
+            }
+          }
+        }
+
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          break;
+        }
+        console.warn(`Could not fetch subpage ${nextUrl}:`, err.message);
+      }
+    }
+  }
+
+  stop() {
+    this.isCrawling = false;
+    if (this.abortController) {
+      this.abortController.abort();
+    }
+  }
+}
+
+// Export for extension scripts
+if (typeof window !== 'undefined') {
+  window.WebsiteCrawler = WebsiteCrawler;
+}

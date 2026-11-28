@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Image Gallery & Capture</title>
+  <link rel="stylesheet" href="gallery.css">
+  <script src="lib/html2canvas.min.js"></script>
+</head>
+<body>
+  <!-- Top Navigation & Info Bar -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="header-brand">
+        <img src="icons/icon48.png" alt="Logo" class="app-logo">
+        <div>
+          <h1 class="app-title">Image Gallery & Capture</h1>
+          <div class="page-meta">
+            <span class="source-domain" id="sourceDomain">Scanning...</span>
+            <span class="meta-dot">•</span>
+            <a href="#" target="_blank" id="sourceLink" class="source-link" title="Open source page">Open Page</a>
+            <span class="meta-dot">•</span>
+            <span id="scanTimestamp" class="timestamp"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Global Action Buttons -->
+    <div class="header-actions">
+      <!-- Crawl All Website Pages (User Request: capture all images inside website) -->
+      <button id="btnCrawlEntireSite" class="btn btn-crawl-site" title="Crawl all subpages and capture every image across the entire website">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="2" y1="12" x2="22" y2="12"/>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+        <span>🌐 Crawl Entire Website</span>
+      </button>
+
+      <!-- 60-60 Image Batch Screenshot (User Request) -->
+      <button id="btnBatchScreenshot60Header" class="btn btn-screenshot-batch" title="Take screenshots in batches of 60 images and auto-download all">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="2" width="20" height="20" rx="2" ry="2"/>
+          <path d="M7 2v20M17 2v20M2 12h20"/>
+        </svg>
+        <span>📸 60-by-60 Screenshot & Download All</span>
+      </button>
+
+      <!-- Direct Gemini AI Full Scan (User Request: Put AI scan option directly inside gallery) -->
+      <button id="btnAiFullGalleryScan" class="btn btn-ai-header" title="Inspect all crawled images with Gemini AI for restricted categories (Porn, Medical, Food, Weapons, Defence, Aircraft, Marine, Chemical, Alcohol, Animals)">
+        <span class="ai-sparkle">✨</span>
+        <span>🤖 Gemini AI Scan All Images</span>
+      </button>
+
+      <!-- Screenshot Complete Gallery -->
+      <button id="btnScreenshotGallery" class="btn btn-screenshot" title="Capture and export complete screenshot of all gallery items">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <span>Screenshot Gallery</span>
+      </button>
+
+      <button id="btnDownloadSelected" class="btn btn-primary" title="Download selected images">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span id="downloadBtnText">Download All Items</span>
+      </button>
+
+      <button id="btnRescanPage" class="btn btn-secondary" title="Re-scan images from current active website">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/>
+        </svg>
+        <span>Re-scan</span>
+      </button>
+
+      <!-- Gemini AI Safety Settings Button -->
+      <button id="btnHeaderGeminiSettings" class="btn btn-secondary btn-gemini-header" title="Configure Gemini AI Content Safety Settings">
+        <span class="ai-sparkle">✨</span>
+        <span id="headerAiStatusText">Gemini AI Safety</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Live Multi-Page Website Crawl Progress Banner -->
+  <div class="site-crawl-banner" id="siteCrawlBanner" style="display: none;">
+    <div class="site-crawl-info">
+      <div class="site-crawl-title-group">
+        <div class="spinner-small" id="siteCrawlSpinner"></div>
+        <span class="site-crawl-title" id="siteCrawlStatusTitle">Crawling all pages across website...</span>
+        <span class="site-crawl-url" id="siteCrawlCurrentUrl">https://...</span>
+      </div>
+      <div class="site-crawl-controls">
+        <span class="site-crawl-badge" id="siteCrawlStatsBadge">0 / 25 pages • 0 images</span>
+        <label for="crawlMaxPagesSelect">Limit:</label>
+        <select id="crawlMaxPagesSelect" class="select-dropdown-small">
+          <option value="10">10 Pages</option>
+          <option value="25" selected>25 Pages</option>
+          <option value="50">50 Pages</option>
+          <option value="100">100 Pages</option>
+        </select>
+        <button id="btnStopSiteCrawl" class="btn btn-danger-small">⏹️ Stop Crawl</button>
+      </div>
+    </div>
+    <div class="site-crawl-progress-track">
+      <div class="site-crawl-progress-fill" id="siteCrawlProgressFill" style="width: 0%;"></div>
+    </div>
+  </div>
+
+  <!-- Top Gallery AI Safety & Policy Status Banner (Inside Gallery) -->
+  <div class="gallery-ai-status-banner" id="galleryAiStatusBanner" style="display: none;">
+    <div class="gallery-ai-status-card" id="galleryAiStatusCard"></div>
+  </div>
+
+  <!-- Filter & Control Toolbar -->
+  <div class="toolbar">
+    <div class="toolbar-section search-section">
+      <div class="search-box">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input type="text" id="searchInput" placeholder="Filter by image name, format or URL...">
+        <button id="btnClearSearch" class="btn-clear" title="Clear search">&times;</button>
+      </div>
+    </div>
+
+    <!-- Format Chips -->
+    <div class="toolbar-section format-chips" id="formatChips">
+      <button class="chip active" data-filter="all">All (<span id="countAll">0</span>)</button>
+      <button class="chip" data-filter="photo">Photos (<span id="countPhotos">0</span>)</button>
+      <button class="chip" data-filter="svg">SVGs (<span id="countSvgs">0</span>)</button>
+      <button class="chip" data-filter="webp">WebP/AVIF (<span id="countWebp">0</span>)</button>
+      <button class="chip" data-filter="gif">GIFs (<span id="countGifs">0</span>)</button>
+      <button class="chip" data-filter="bg">Backgrounds (<span id="countBgs">0</span>)</button>
+    </div>
+
+    <!-- Size & Sort Controls -->
+    <div class="toolbar-section controls-section">
+      <div class="control-group">
+        <label for="sizeFilter">Size:</label>
+        <select id="sizeFilter" class="select-dropdown">
+          <option value="all">All Sizes</option>
+          <option value="large">Large (> 800px)</option>
+          <option value="medium">Medium (300px - 800px)</option>
+          <option value="small">Small (&lt; 300px)</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="sortBy">Sort:</label>
+        <select id="sortBy" class="select-dropdown">
+          <option value="order">Detection Order</option>
+          <option value="size-desc">Resolution (Largest First)</option>
+          <option value="size-asc">Resolution (Smallest First)</option>
+          <option value="name">Name (A - Z)</option>
+        </select>
+      </div>
+
+      <!-- Clean Content Filter Toggle (User Request: Remove duplicates, logos, labels, icons, LinkedIn, FB) -->
+      <label class="clean-filter-toggle" title="Automatically remove duplicate images, brand logos, label images, and icons">
+        <input type="checkbox" id="chkFilterLogosIcons" checked>
+        <span class="toggle-label">🚫 Filter Logos, Labels & Duplicates</span>
+      </label>
+
+      <!-- Card Size Slider (Improved Default Size for High Visibility) -->
+      <div class="control-group slider-group">
+        <label for="gridSizeRange">Image Size:</label>
+        <input type="range" id="gridSizeRange" min="160" max="460" value="280" step="15">
+      </div>
+    </div>
+  </div>
+
+  <!-- Sub-bar: Selection & Stats -->
+  <div class="sub-toolbar">
+    <div class="selection-actions">
+      <button id="btnSelectAll" class="link-btn">Select All</button>
+      <span class="sep">|</span>
+      <button id="btnDeselectAll" class="link-btn">Deselect All</button>
+      <span class="sep">|</span>
+      <button id="btnInvertSelect" class="link-btn">Invert</button>
+      <span class="selection-status" id="selectionStatus">0 selected</span>
+      <span class="sep">|</span>
+      <span class="dedup-pill" id="dedupCountBadge" title="Smart deduplication is active">✨ Duplicates Removed: 0</span>
+    </div>
+
+    <div class="view-toggles">
+      <span class="gallery-stat-pill" id="displayStats">Showing 0 of 0 images</span>
+      <button id="btnToggleFit" class="icon-toggle-btn" title="Toggle Image Fit Mode: Cover (Fill card) vs Contain (Entire Image)">
+        <span id="fitModeIcon">🔍</span>
+      </button>
+      <button id="btnToggleLayout" class="icon-toggle-btn" title="Toggle Masonry / Grid view">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7"/>
+          <rect x="14" y="3" width="7" height="7"/>
+          <rect x="14" y="14" width="7" height="7"/>
+          <rect x="3" y="14" width="7" height="7"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Gallery Container -->
+  <main class="gallery-wrapper" id="galleryWrapper">
+    <div class="gallery-grid" id="galleryGrid">
+      <!-- Dynamic Image Cards Injected Here -->
+    </div>
+
+    <!-- Empty State -->
+    <div class="empty-state" id="emptyState" style="display: none;">
+      <div class="empty-icon">🖼️</div>
+      <h2>No Images Found</h2>
+      <p id="emptySubtext">Try adjusting your filters or search terms.</p>
+    </div>
+  </main>
+
+  <!-- Screenshot Modal (Supports 60-image batching & complete gallery download) -->
+  <div class="modal-overlay" id="screenshotModal" style="display: none;">
+    <div class="modal-container screenshot-modal-box">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3>📸 Gallery Screenshot Studio</h3>
+          <p id="screenshotMetaText">Batch screenshots in chunks of 60 items or complete poster</p>
+        </div>
+        <button class="modal-close" id="btnCloseScreenshotModal">&times;</button>
+      </div>
+
+      <div class="screenshot-options-bar">
+        <div class="option-item">
+          <label>Batch Size:</label>
+          <select id="screenshotBatchSizeSelect" class="select-dropdown">
+            <option value="60" selected>60 Images per Screenshot (Recommended)</option>
+            <option value="30">30 Images per Screenshot</option>
+            <option value="100">100 Images per Screenshot</option>
+            <option value="all">All Images in 1 Single Screenshot</option>
+          </select>
+        </div>
+
+        <div class="option-item">
+          <label>Scope:</label>
+          <select id="screenshotScopeSelect" class="select-dropdown">
+            <option value="all">All Crawled Images</option>
+            <option value="visible">Filtered Items</option>
+            <option value="selected">Selected Items Only</option>
+          </select>
+        </div>
+
+        <div class="option-item" id="batchNavGroup">
+          <label>Batch:</label>
+          <div class="batch-nav-buttons" id="batchNavButtons">
+            <!-- Dynamic batch selector buttons like Part 1 (1-60), Part 2 (61-120) -->
+          </div>
+        </div>
+
+        <button id="btnRegenerateScreenshot" class="btn btn-secondary">
+          <span>🔄 Refresh View</span>
+        </button>
+      </div>
+
+      <!-- Gemini AI Safety & Content Inspection Banner -->
+      <div class="gemini-ai-banner" id="geminiAiBanner">
+        <div class="gemini-banner-header">
+          <div class="gemini-brand-badge">
+            <span class="ai-sparkle">✨</span>
+            <strong>Gemini AI Content Safety</strong>
+            <span class="ai-policy-pill" title="Strict Rule: Do not work on websites related to Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals.">10 Restricted Categories Active</span>
+          </div>
+          <div class="gemini-banner-controls">
+            <label class="toggle-label" title="Automatically send entire screenshot to Gemini AI for compliance inspection">
+              <input type="checkbox" id="chkAutoAiScan" checked>
+              <span>Auto-check on Screenshot</span>
+            </label>
+            <button id="btnTriggerAiCheck" class="btn btn-ai-scan" title="Send current screenshot to Gemini AI for immediate inspection">
+              <span>🤖 Scan Screenshot with Gemini AI</span>
+            </button>
+            <button id="btnOpenGeminiSettingsFromModal" class="btn btn-secondary btn-icon-only" title="Configure Gemini API Key">
+              <span>⚙️</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Dynamic AI Assessment Display -->
+        <div class="gemini-assessment-card" id="geminiAssessmentCard" style="display: none;"></div>
+      </div>
+
+      <!-- Batch Progress Banner -->
+      <div class="batch-progress-bar-container" id="batchProgressContainer" style="display: none;">
+        <div class="batch-progress-text">
+          <span id="batchProgressTitle">Processing batch download...</span>
+          <span id="batchProgressPercent">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="batchProgressFill" style="width: 0%;"></div>
+        </div>
+      </div>
+
+      <div class="screenshot-preview-container" id="screenshotPreviewArea">
+        <div class="screenshot-loading" id="screenshotLoading">
+          <div class="spinner large"></div>
+          <p id="screenshotProgressText">Rendering 60-image collage screenshot...</p>
+        </div>
+        <img id="screenshotResultImg" class="screenshot-result-image" alt="Gallery Screenshot Preview" style="display: none;">
+        <canvas id="screenshotCanvas" style="display: none;"></canvas>
+      </div>
+
+      <div class="modal-footer">
+        <div class="batch-summary-info">
+          <span class="screenshot-dimensions-badge" id="screenshotDimensionsBadge">0 × 0 px</span>
+          <span class="batch-indicator-pill" id="batchIndicatorPill">Part 1 (Items 1 - 60)</span>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button id="btnCopyScreenshot" class="btn btn-secondary" title="Copy current screenshot to clipboard">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Copy Image</span>
+          </button>
+          
+          <button id="btnDownloadCurrentBatchScreenshot" class="btn btn-secondary" title="Download only the currently viewed batch screenshot">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Download This Part (PNG)</span>
+          </button>
+
+          <!-- 60-60 Download All Screenshots Button -->
+          <button id="btnDownloadAllBatchScreenshots" class="btn btn-batch-download" title="Generate and download all 60-image batch screenshots automatically">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span id="downloadAllBatchesText">⚡ Download All Batches (60-by-60)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive Lightbox Modal -->
+  <div class="lightbox-overlay" id="lightboxOverlay" style="display: none;">
+    <div class="lightbox-content">
+      <div class="lightbox-toolbar">
+        <div class="lightbox-info">
+          <span id="lbCounter">1 / 10</span>
+          <span class="sep">•</span>
+          <span id="lbFilename" class="lb-filename">image.jpg</span>
+          <span class="sep">•</span>
+          <span id="lbResolution" class="lb-resolution">1920 × 1080</span>
+        </div>
+        <div class="lightbox-actions">
+          <button id="lbBtnAiCheck" class="icon-btn ai-btn" title="🤖 Scan this image with Gemini AI (Policy Check)">🤖 AI Test</button>
+          <button id="lbBtnZoomIn" class="icon-btn" title="Zoom In">+</button>
+          <button id="lbBtnZoomOut" class="icon-btn" title="Zoom Out">-</button>
+          <button id="lbBtnReset" class="icon-btn" title="Reset Zoom">1:1</button>
+          <button id="lbBtnRotate" class="icon-btn" title="Rotate 90°">↻</button>
+          <button id="lbBtnCopyUrl" class="icon-btn" title="Copy Image URL">🔗</button>
+          <button id="lbBtnDownload" class="icon-btn" title="Download Image">⬇</button>
+          <button id="lbBtnClose" class="icon-btn close-btn" title="Close (Esc)">&times;</button>
+        </div>
+      </div>
+
+      <div class="lightbox-stage" id="lightboxStage">
+        <button class="nav-arrow prev" id="lbPrevBtn" title="Previous Image (Left Arrow)">&#10094;</button>
+        <div class="lightbox-img-wrapper" id="lbImgWrapper">
+          <img id="lbMainImg" src="" alt="Fullscreen Image Preview">
+        </div>
+        <button class="nav-arrow next" id="lbNextBtn" title="Next Image (Right Arrow)">&#10095;</button>
+      </div>
+
+      <div class="lightbox-footer">
+        <span id="lbTypeBadge" class="format-badge">JPG</span>
+        <span id="lbUrlDisplay" class="lb-url-text">https://...</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gemini API Key Configuration Modal -->
+  <div class="modal-overlay" id="geminiSettingsModal" style="display: none;">
+    <div class="gemini-settings-box">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3>✨ Gemini AI Content Safety Settings</h3>
+          <p>Enforce policy: "Do not work on websites related to Porn, Adult, Medicine, Medical, Hospital, Food, Weapons (Knife), Defence, Aircraft, Aerospace, Marine, Ship, Chemical, Alcohol, Animals."</p>
+        </div>
+        <button class="modal-close" id="btnCloseGeminiSettings">&times;</button>
+      </div>
+      <div class="gemini-settings-body">
+        <div class="setting-field">
+          <label for="geminiApiKeyInput"><strong>Google Gemini API Key:</strong></label>
+          <div class="input-with-button">
+            <input type="password" id="geminiApiKeyInput" class="text-input" placeholder="AIzaSy...">
+            <button id="btnToggleApiKeyVisibility" class="btn btn-secondary" type="button" title="Show/Hide Key">👁️</button>
+          </div>
+          <small class="help-text">Get a free key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" style="color: #60a5fa; text-decoration: underline;">Google AI Studio</a>. Key is securely stored locally in your browser.</small>
+        </div>
+
+        <div class="setting-field">
+          <label for="geminiModelSelect"><strong>Vision Model (Allowed Models):</strong></label>
+          <select id="geminiModelSelect" class="select-dropdown">
+            <option value="gemini-3.5-flash-lite" selected>gemini-3.5-flash-lite (Default: Ultra-fast & High Efficiency)</option>
+            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Fast & Lightweight Vision)</option>
+          </select>
+        </div>
+
+        <div class="setting-field">
+          <label class="checkbox-setting">
+            <input type="checkbox" id="geminiAutoCheckSetting" checked>
+            <span><strong>Automatically analyze screenshot with Gemini AI whenever a screenshot is rendered</strong></span>
+          </label>
+        </div>
+
+        <div class="policy-reminder-box">
+          <div class="policy-reminder-title">🛡️ 10 Restricted Policy Categories Checked:</div>
+          <div class="policy-tags-grid">
+            <span class="ptag">🔞 Porn / Adult</span>
+            <span class="ptag">🏥 Medicine / Medical / Hospital</span>
+            <span class="ptag">🍔 Food</span>
+            <span class="ptag">🔪 Weapons (Knife)</span>
+            <span class="ptag">🛡️ Defence</span>
+            <span class="ptag">✈️ Aircraft / Aerospace</span>
+            <span class="ptag">🚢 Marine / Ship</span>
+            <span class="ptag">🧪 Chemical</span>
+            <span class="ptag">🍷 Alcohol</span>
+            <span class="ptag">🐾 Animals</span>
+          </div>
+        </div>
+
+        <div id="geminiKeyTestResult" class="key-test-result" style="display: none;"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnTestGeminiKey" class="btn btn-secondary">🔍 Test Key Connection</button>
+        <div style="display: flex; gap: 8px;">
+          <button id="btnCancelGeminiSettings" class="btn btn-secondary">Cancel</button>
+          <button id="btnSaveGeminiSettings" class="btn btn-primary">Save Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="geminiSafety.js"></script>
+  <script src="siteCrawler.js"></script>
+  <script src="gallery.js"></script>
+</body>
+</html>

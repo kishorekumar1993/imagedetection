@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>Image Crawler & Gallery</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <!-- Header -->
+    <header class="popup-header">
+      <div class="brand">
+        <img src="icons/icon32.png" alt="Logo" class="brand-logo">
+        <div>
+          <h1 class="brand-title">Image Crawler</h1>
+          <p class="brand-subtitle" id="siteDomain">Scanning current page...</p>
+        </div>
+      </div>
+      <div class="header-right-actions" style="display: flex; gap: 6px; align-items: center;">
+        <button id="btnPopupGeminiSettings" class="icon-btn-ai" title="Configure Gemini AI Content Safety Settings">
+          <span class="ai-sparkle">✨</span>
+          <span id="popupAiBadgeText">AI</span>
+        </button>
+        <button id="btnRescan" class="icon-btn" title="Re-scan active page">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Stats Bar -->
+    <div class="stats-card">
+      <div class="stat-item">
+        <span class="stat-value" id="totalCount">0</span>
+        <span class="stat-label">Images</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item">
+        <span class="stat-value" id="largeCount">0</span>
+        <span class="stat-label">Large (>800px)</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-item">
+        <span class="stat-value" id="cleanCount">0</span>
+        <span class="stat-label">Clean Photos</span>
+      </div>
+    </div>
+
+    <!-- Main Actions -->
+    <div class="action-buttons">
+      <!-- Crawl All Website Pages Button (User Request: crawl all pages inside website) -->
+      <button id="btnCrawlSiteQuick" class="btn btn-cyan" title="Crawl all subpages and capture every image across the entire website">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="2" y1="12" x2="22" y2="12"/>
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+        <span>🌐 Crawl Entire Website (All Pages)</span>
+      </button>
+
+      <!-- 60-60 Screenshot & Download All Button -->
+      <button id="btnBatch60Quick" class="btn btn-emerald" title="Take screenshots in batches of 60 images and auto-download all">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="2" y="2" width="20" height="20" rx="2" ry="2"/>
+          <path d="M7 2v20M17 2v20M2 12h20"/>
+        </svg>
+        <span>📸 60-by-60 Screenshot & Download</span>
+      </button>
+
+      <button id="btnOpenGallery" class="btn btn-primary" title="Open rich full-page gallery with filters, zoom & screenshot options">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+          <circle cx="8.5" cy="8.5" r="1.5"/>
+          <polyline points="21 15 16 10 5 21"/>
+        </svg>
+        <span>Open Interactive Gallery</span>
+      </button>
+
+      <!-- Gemini AI Full Scan Button -->
+      <button id="btnAiSafetyScan" class="btn btn-ai" title="Inspect all crawled images with Gemini AI for restricted categories (Porn, Medical, Food, Weapons, Defence, Aircraft, Marine, Chemical, Alcohol, Animals)">
+        <span class="ai-sparkle">✨</span>
+        <span id="aiScanBtnText">🤖 Gemini AI Full Scan (All Images)</span>
+      </button>
+
+      <div class="button-row">
+        <button id="btnScreenshotPage" class="btn btn-secondary" title="Capture full screenshot of visible webpage">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+          <span>Screenshot Tab</span>
+        </button>
+        <button id="btnDownloadAll" class="btn btn-secondary" title="Download all crawled images">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Download All Items</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- AI Safety Assessment Result Card in Popup -->
+    <div id="popupAiAssessmentCard" class="popup-ai-card" style="display: none;"></div>
+
+    <!-- Quick Preview Title -->
+    <div class="preview-header">
+      <span class="preview-title">Quick Preview</span>
+      <span class="preview-count" id="previewSubtext">Loading...</span>
+    </div>
+
+    <!-- Quick Thumbnail Grid -->
+    <div class="quick-grid" id="quickGrid">
+      <div class="loading-state">
+        <div class="spinner"></div>
+        <p>Crawling images from website...</p>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="popup-footer">
+      <span>Image Crawler & Gallery Capture v1.0</span>
+      <span id="pageTitleTruncated" class="page-title-badge"></span>
+    </footer>
+  </div>
+
+  <script src="geminiSafety.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
