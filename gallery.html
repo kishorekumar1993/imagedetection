@@ -137,6 +137,7 @@
       <button class="chip" data-filter="webp">WebP/AVIF (<span id="countWebp">0</span>)</button>
       <button class="chip" data-filter="gif">GIFs (<span id="countGifs">0</span>)</button>
       <button class="chip" data-filter="bg">Backgrounds (<span id="countBgs">0</span>)</button>
+      <button class="chip chip-danger" id="chipRestrictedFilter" data-filter="restricted" style="display: none;">🚨 Restricted (<span id="countRestricted">0</span>)</button>
     </div>
 
     <!-- Size & Sort Controls -->
@@ -233,7 +234,8 @@
         <div class="option-item">
           <label>Batch Size:</label>
           <select id="screenshotBatchSizeSelect" class="select-dropdown">
-            <option value="60" selected>60 Images per Screenshot (Recommended)</option>
+            <option value="60">60 Images per Screenshot</option>
+            <option value="40" selected>40 Images per Screenshot (Recommended 5x8 Grid)</option>
             <option value="30">30 Images per Screenshot</option>
             <option value="100">100 Images per Screenshot</option>
             <option value="all">All Images in 1 Single Screenshot</option>
@@ -451,9 +453,19 @@
             <label for="groqModelSelect"><strong>Groq Multimodal Vision Model (Free):</strong></label>
             <select id="groqModelSelect" class="select-dropdown">
               <option value="qwen/qwen3.8-27b" selected>qwen/qwen3.8-27b (Recommended: Free Multimodal Vision)</option>
-              <option value="meta-llama/llama-4-scout-17b-16e-instruct">meta-llama/llama-4-scout-17b-16e-instruct (Preview Vision)</option>
             </select>
           </div>
+        </div>
+
+        <div class="setting-field">
+          <label for="aiBatchSizeSelect"><strong>AI Scan Batch Size:</strong></label>
+          <select id="aiBatchSizeSelect" class="select-dropdown">
+            <option value="40" selected>40 Images per Batch (Recommended - Fast & Symmetrical 5x8 Grid)</option>
+            <option value="25">25 Images per Batch (High Detail)</option>
+            <option value="50">50 Images per Batch</option>
+            <option value="60">60 Images per Batch</option>
+          </select>
+          <small class="help-text">Controls how many image tiles are collaged together per AI vision safety check.</small>
         </div>
 
         <div class="setting-field">

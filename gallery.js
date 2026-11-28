@@ -281,12 +281,24 @@ function updateFilterCounts() {
   const webp = allImages.filter(img => ['webp', 'avif'].includes(img.format)).length;
   const gifs = allImages.filter(img => img.format === 'gif').length;
   const bgs = allImages.filter(img => img.type === 'background').length;
+  const restricted = allImages.filter(img => img._isAiViolator).length;
 
   document.getElementById('countPhotos').textContent = photos;
   document.getElementById('countSvgs').textContent = svgs;
   document.getElementById('countWebp').textContent = webp;
   document.getElementById('countGifs').textContent = gifs;
   document.getElementById('countBgs').textContent = bgs;
+
+  const restrictedChip = document.getElementById('chipRestrictedFilter');
+  const countRestrictedEl = document.getElementById('countRestricted');
+  if (restrictedChip && countRestrictedEl) {
+    if (restricted > 0) {
+      restrictedChip.style.display = 'inline-flex';
+      countRestrictedEl.textContent = restricted;
+    } else {
+      restrictedChip.style.display = 'none';
+    }
+  }
 }
 
 /* ==========================================================================
@@ -493,6 +505,7 @@ function applyFilters() {
     }
 
     // 2. Format Chip
+    if (activeChip === 'restricted' && !img._isAiViolator) return false;
     if (activeChip === 'photo' && !['jpg', 'jpeg', 'png', 'image'].includes(img.format)) return false;
     if (activeChip === 'svg' && img.format !== 'svg' && !img.type.includes('svg')) return false;
     if (activeChip === 'webp' && !['webp', 'avif'].includes(img.format)) return false;
@@ -545,8 +558,9 @@ function renderGalleryCards() {
 
   filteredImages.forEach((img, index) => {
     const isSelected = selectedIds.has(img.id);
+    const isViolator = Boolean(img._isAiViolator);
     const card = document.createElement('div');
-    card.className = `gallery-card ${isSelected ? 'selected' : ''}`;
+    card.className = `gallery-card ${isSelected ? 'selected' : ''} ${isViolator ? 'danger-flagged' : ''}`;
     card.dataset.id = img.id;
 
     // Dimension string
@@ -560,7 +574,7 @@ function renderGalleryCards() {
         <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.alt || img.filename)}" loading="lazy" referrerpolicy="no-referrer">
 
         <div class="card-hover-actions">
-          <button class="action-circle-btn btn-card-ai" title="🤖 Test with Gemini AI (Policy Check)" data-index="${index}">
+          <button class="action-circle-btn btn-card-ai" title="🤖 Test with AI (Policy Check)" data-index="${index}">
             <span style="font-size: 14px;">🤖</span>
           </button>
           <button class="action-circle-btn btn-view" title="View Fullscreen" data-index="${index}">
@@ -574,6 +588,12 @@ function renderGalleryCards() {
           </button>
         </div>
       </div>
+      ${isViolator ? `
+        <div class="card-violation-strip">
+          <span class="violation-strip-tag">🚨 ${escapeHtml(img._aiCategory || 'RESTRICTED')}</span>
+          <span class="violation-strip-desc" title="${escapeHtml(img._aiDescription || '')}">${escapeHtml(img._aiDescription || 'Violation detected visually')}</span>
+        </div>
+      ` : ''}
       <div class="card-info">
         <p class="card-title" title="${escapeHtml(img.filename)}">${escapeHtml(img.filename)}</p>
         <div class="card-meta-row">
@@ -655,6 +675,46 @@ function showEmptyState(msg) {
   const empty = document.getElementById('emptyState');
   empty.style.display = 'flex';
   document.getElementById('emptySubtext').textContent = msg;
+}
+
+/**
+ * Unambiguously locates, centers, and pulsates an identified violating image in the gallery.
+ * If the image is currently hidden behind search or format filters, clears the filter and focuses.
+ */
+function jumpToImageCard(id) {
+  if (!id) return;
+  const target = allImages.find(img => img.id === id);
+  if (!target) return;
+
+  // If filtered out, reset search and switch to 'restricted' or 'all'
+  const isVisible = filteredImages.some(img => img.id === id);
+  if (!isVisible) {
+    const searchInput = document.getElementById('searchInput');
+    if (searchInput) searchInput.value = '';
+    
+    document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+    const restrictedChip = document.getElementById('chipRestrictedFilter');
+    if (restrictedChip && target._isAiViolator) {
+      restrictedChip.classList.add('active');
+    } else {
+      document.querySelector('.chip[data-filter="all"]')?.classList.add('active');
+    }
+    applyFilters();
+  }
+
+  // Scroll into view and flash pulsate with high-visibility target ring
+  setTimeout(() => {
+    const cardEl = document.querySelector(`.gallery-card[data-id="${id}"]`);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      cardEl.classList.remove('pulse-highlight');
+      void cardEl.offsetWidth; // Force CSS reflow to re-trigger animation
+      cardEl.classList.add('pulse-highlight');
+      setTimeout(() => {
+        cardEl.classList.remove('pulse-highlight');
+      }, 3500);
+    }
+  }, 60);
 }
 
 /* ==========================================================================
@@ -1545,6 +1605,8 @@ async function openGeminiSettingsModal() {
   document.getElementById('groqModelSelect').value = activeGroqModel;
 
   document.getElementById('geminiAutoCheckSetting').checked = config.autoCheck !== false;
+  const batchSelect = document.getElementById('aiBatchSizeSelect');
+  if (batchSelect) batchSelect.value = String(config.aiBatchSize || 40);
 
   // Set active provider radio
   switchAiProviderUI(config.provider || 'gemini');
@@ -1570,6 +1632,7 @@ async function saveGeminiSettingsFromModal() {
   const groqApiKey = document.getElementById('groqApiKeyInput').value.trim();
   const groqModel = document.getElementById('groqModelSelect').value;
   const autoCheck = document.getElementById('geminiAutoCheckSetting').checked;
+  const aiBatchSize = document.getElementById('aiBatchSizeSelect')?.value || '40';
 
   await GeminiSafety.saveConfig({
     provider,
@@ -1577,7 +1640,8 @@ async function saveGeminiSettingsFromModal() {
     geminiModel,
     groqApiKey,
     groqModel,
-    autoCheck
+    autoCheck,
+    aiBatchSize: parseInt(aiBatchSize, 10)
   });
 
   const activeKey = isGroq ? groqApiKey : geminiApiKey;
@@ -1833,8 +1897,8 @@ async function triggerFullGalleryAiScan() {
   const targetImages = hasActiveFilter ? filteredImages : allImages;
   const filterDesc = hasActiveFilter ? ` (${filteredImages.length} filtered items)` : '';
 
-  // For high visual fidelity, scan in batches of 25 (or single image directly if 1 item)
-  const batchSize = 25;
+  // For high visual fidelity, scan in batches of 40 (or customizable in AI Settings)
+  const batchSize = config.aiBatchSize ? parseInt(config.aiBatchSize, 10) : 40;
   const totalBatches = Math.max(1, Math.ceil(targetImages.length / batchSize));
 
   banner.style.display = 'block';
@@ -1851,6 +1915,7 @@ async function triggerFullGalleryAiScan() {
     let failedBatchNum = 1;
     let failedItemsRange = '';
     let failedItemsList = [];
+    let detectedViolators = [];
 
     for (let b = 0; b < totalBatches; b++) {
       const startIdx = b * batchSize;
@@ -1907,11 +1972,61 @@ async function triggerFullGalleryAiScan() {
         failedBatchNum = b + 1;
         failedItemsRange = `${startNum} - ${endNum}`;
         failedItemsList = scanItems;
-        // Highlight violating cards
-        scanItems.forEach(item => {
-          const cardEl = document.querySelector(`.gallery-card[data-id="${item.id}"]`);
-          if (cardEl) cardEl.classList.add('danger-flagged');
-        });
+
+        // Map AI detected violation(s) to exact image items
+        detectedViolators = [];
+        if (result.details && result.details.length > 0) {
+          result.details.forEach(d => {
+            let matchedItem = null;
+            // 1. Try matching by numerical tile index
+            let tNum = (typeof d.tileNumber === 'number' && !isNaN(d.tileNumber)) ? d.tileNumber : null;
+            if (tNum === null && d.location) {
+              const m = String(d.location).match(/\d+/);
+              if (m) tNum = parseInt(m[0], 10);
+            }
+
+            if (tNum !== null) {
+              // Check if tNum is global index (startNum <= tNum <= endNum)
+              if (tNum >= startNum && tNum <= endNum) {
+                matchedItem = scanItems[tNum - startNum];
+              } else if (tNum >= 1 && tNum <= scanItems.length) {
+                // Check if tNum is relative batch index (1 <= tNum <= scanItems.length)
+                matchedItem = scanItems[tNum - 1];
+              }
+            }
+
+            if (matchedItem) {
+              matchedItem._isAiViolator = true;
+              matchedItem._aiCategory = d.category || (result.detectedCategories || []).join(', ');
+              matchedItem._aiDescription = d.description || result.summary || '';
+              if (!detectedViolators.some(v => v.id === matchedItem.id)) {
+                detectedViolators.push(matchedItem);
+              }
+            }
+          });
+        }
+
+        // Fail-safe: if no exact tile index was extracted or single image scanned
+        if (detectedViolators.length === 0) {
+          if (scanItems.length === 1) {
+            scanItems[0]._isAiViolator = true;
+            scanItems[0]._aiCategory = (result.detectedCategories || []).join(', ');
+            scanItems[0]._aiDescription = (result.details && result.details[0]?.description) || result.summary || '';
+            detectedViolators.push(scanItems[0]);
+          } else {
+            // Flag entire batch so user can inspect any of them
+            scanItems.forEach(item => {
+              item._isAiViolator = true;
+              item._aiCategory = (result.detectedCategories || []).join(', ');
+              item._aiDescription = result.summary || 'Restricted category detected in this batch';
+              detectedViolators.push(item);
+            });
+          }
+        }
+
+        // Highlight violating cards and refresh filter counts
+        updateFilterCounts();
+        renderGalleryCards();
         break; // ZERO TOLERANCE: Halt scan immediately on first detected violation!
       }
     }
@@ -1928,6 +2043,35 @@ async function triggerFullGalleryAiScan() {
               <li><strong>[${escapeHtml(d.category)}] ${escapeHtml(d.location || 'Images')}:</strong> ${escapeHtml(d.description)}</li>
             `).join('')}
           </ul>`
+        : '';
+
+      const violatorsListHtml = (detectedViolators && detectedViolators.length > 0)
+        ? `
+          <div class="ai-violators-section">
+            <div class="ai-violators-header">
+              <span class="ai-violators-title">🚨 Identified Restricted Image(s) (${detectedViolators.length}):</span>
+              <button id="btnFilterToViolations" class="btn-filter-violators" title="Show only violating images in the gallery">🔍 Filter to Restricted Only (${detectedViolators.length})</button>
+            </div>
+            <div class="ai-violators-grid">
+              ${detectedViolators.map(v => `
+                <div class="ai-violator-card" data-violator-id="${escapeHtml(v.id)}">
+                  <div class="violator-thumb-wrapper">
+                    <img src="${escapeHtml(v.url)}" class="violator-thumb" alt="${escapeHtml(v.filename)}">
+                  </div>
+                  <div class="violator-info">
+                    <div class="violator-title" title="${escapeHtml(v.filename)}">${escapeHtml(v.filename)}</div>
+                    <span class="violator-category-badge">🚨 ${escapeHtml(v._aiCategory || 'RESTRICTED')}</span>
+                    <div class="violator-desc">${escapeHtml(v._aiDescription || 'Violation detected visually by AI')}</div>
+                    <div class="violator-actions">
+                      <button class="btn-violator-locate" data-target-id="${escapeHtml(v.id)}">🎯 Jump to Image</button>
+                      <button class="btn btn-secondary btn-violator-view" data-target-id="${escapeHtml(v.id)}" style="font-size: 11px; padding: 4px 10px;">👁️ Inspect Fullscreen</button>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `
         : '';
 
       card.innerHTML = `
@@ -1953,10 +2097,46 @@ async function triggerFullGalleryAiScan() {
           </div>
 
           ${detailsHtml}
+          ${violatorsListHtml}
         </div>
       `;
 
       document.getElementById('btnViewAiScreenshot')?.addEventListener('click', openScreenshotModal);
+
+      // Wire up Filter to Restricted Only button
+      document.getElementById('btnFilterToViolations')?.addEventListener('click', () => {
+        const restrictedChip = document.getElementById('chipRestrictedFilter');
+        if (restrictedChip) {
+          document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+          restrictedChip.classList.add('active');
+          applyFilters();
+          showToast(`🚨 Showing only ${detectedViolators.length} restricted image(s)`);
+        }
+      });
+
+      // Wire up Jump to Image buttons
+      card.querySelectorAll('.btn-violator-locate').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.targetId;
+          jumpToImageCard(targetId);
+        });
+      });
+
+      // Wire up Inspect Fullscreen buttons
+      card.querySelectorAll('.btn-violator-view').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.targetId;
+          const idx = filteredImages.findIndex(img => img.id === targetId);
+          if (idx !== -1) {
+            openLightbox(idx);
+          } else {
+            jumpToImageCard(targetId);
+            const newIdx = filteredImages.findIndex(img => img.id === targetId);
+            if (newIdx !== -1) openLightbox(newIdx);
+          }
+        });
+      });
+
       showToast(`🚨 ERROR: Prohibited [${(prohibitedResult.detectedCategories || []).join(', ')}] detected visually! Do not work on this website.`);
 
     } else {
@@ -2053,13 +2233,12 @@ async function testSingleImageWithAi(img, cardEl) {
     }
 
     if (result.isProhibited) {
-      // Highlight card in red
-      if (cardEl) {
-        cardEl.classList.add('danger-flagged');
-      } else {
-        const targetCard = document.querySelector(`.gallery-card[data-id="${img.id}"]`);
-        if (targetCard) targetCard.classList.add('danger-flagged');
-      }
+      img._isAiViolator = true;
+      img._aiCategory = (result.detectedCategories || []).join(', ');
+      img._aiDescription = (result.details && result.details[0]?.description) || result.summary || '';
+
+      updateFilterCounts();
+      renderGalleryCards();
 
       const catPills = (result.detectedCategories || []).map(c => `
         <span class="ai-category-pill">🚨 ${escapeHtml(c)}</span>
@@ -2094,8 +2273,54 @@ async function testSingleImageWithAi(img, cardEl) {
             </div>
 
             ${detailsHtml}
+
+            <div class="ai-violators-section">
+              <div class="ai-violators-header">
+                <span class="ai-violators-title">🚨 Identified Restricted Image:</span>
+                <button id="btnFilterToViolationsSingle" class="btn-filter-violators" title="Show only violating images in the gallery">🔍 Filter to Restricted Only</button>
+              </div>
+              <div class="ai-violators-grid">
+                <div class="ai-violator-card" data-violator-id="${escapeHtml(img.id)}">
+                  <div class="violator-thumb-wrapper">
+                    <img src="${escapeHtml(img.url)}" class="violator-thumb" alt="${escapeHtml(img.filename)}">
+                  </div>
+                  <div class="violator-info">
+                    <div class="violator-title" title="${escapeHtml(img.filename)}">${escapeHtml(img.filename)}</div>
+                    <span class="violator-category-badge">🚨 ${escapeHtml(img._aiCategory || 'RESTRICTED')}</span>
+                    <div class="violator-desc">${escapeHtml(img._aiDescription || 'Violation detected visually by AI')}</div>
+                    <div class="violator-actions">
+                      <button class="btn-violator-locate" data-target-id="${escapeHtml(img.id)}">🎯 Jump to Image</button>
+                      <button class="btn btn-secondary btn-violator-view" data-target-id="${escapeHtml(img.id)}" style="font-size: 11px; padding: 4px 10px;">👁️ Inspect Fullscreen</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         `;
+
+        document.getElementById('btnFilterToViolationsSingle')?.addEventListener('click', () => {
+          const restrictedChip = document.getElementById('chipRestrictedFilter');
+          if (restrictedChip) {
+            document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+            restrictedChip.classList.add('active');
+            applyFilters();
+          }
+        });
+
+        card.querySelectorAll('.btn-violator-locate').forEach(btn => {
+          btn.addEventListener('click', () => {
+            jumpToImageCard(btn.dataset.targetId);
+          });
+        });
+
+        card.querySelectorAll('.btn-violator-view').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const targetId = btn.dataset.targetId;
+            const idx = filteredImages.findIndex(i => i.id === targetId);
+            if (idx !== -1) openLightbox(idx);
+          });
+        });
       }
 
       showToast(`🚨 ERROR: Prohibited [${(result.detectedCategories || []).join(', ')}] detected in ${img.filename}!`);

@@ -113,6 +113,17 @@ d:\extension\imageextension\
 
 ---
 
+## 🎯 Instant Violating Image Identification
+
+When Gemini or Groq detects prohibited visual content (e.g., Aircraft/Fighter Jets, Weapons, Defence, etc.):
+1. **Identified Violator Spotlight Cards**: Displayed directly inside the top error banner with thumbnail, filename, detected policy category, and detailed visual description.
+2. **`🎯 Jump to Image`**: Scrolls straight to the offending image in the gallery and triggers a pulsing high-visibility red highlight (`pulse-highlight`).
+3. **`🔍 Filter to Restricted Only` & `🚨 Restricted (X)` Toolbar Chip**: Instantly filters the gallery down to only the violating image(s) with a single click.
+4. **`👁️ Inspect Fullscreen`**: Opens the violating image directly in the Lightbox viewer for full-resolution inspection.
+5. **Card Violation Strip**: Offending cards receive a persistent red bottom strip (`card-violation-strip`) showing `🚨 [CATEGORY]: [AI Description]`.
+
+---
+
 ## 🚀 How to Install & Reload in Chrome / Edge / Brave
 
 1. Open your Chromium browser (Google Chrome, Microsoft Edge, Brave, etc.).

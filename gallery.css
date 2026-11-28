@@ -716,9 +716,36 @@ body {
 }
 
 /* Red flagged card when restricted content detected */
+@keyframes dangerPulse {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(239, 68, 68, 0.6);
+    border-color: #ef4444;
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(239, 68, 68, 1);
+    border-color: #f87171;
+  }
+}
+
+@keyframes pulseGlowTarget {
+  0%, 100% {
+    outline: 4px solid #ef4444;
+    transform: scale(1);
+  }
+  50% {
+    outline: 8px solid #f87171;
+    transform: scale(1.03);
+  }
+}
+
+.gallery-card.pulse-highlight {
+  animation: pulseGlowTarget 0.8s ease-in-out 3;
+  z-index: 10;
+}
+
 .gallery-card.danger-flagged {
   border: 2px solid #ef4444 !important;
-  box-shadow: 0 0 16px rgba(239, 68, 68, 0.5) !important;
+  animation: dangerPulse 2s infinite ease-in-out;
 }
 
 .gallery-card.danger-flagged .card-media::after {
@@ -730,11 +757,55 @@ body {
   color: #fff;
   font-size: 10px;
   font-weight: 800;
-  padding: 2px 6px;
+  padding: 3px 8px;
   border-radius: 4px;
   z-index: 6;
   letter-spacing: 0.5px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+/* Violation detail strip directly on the card */
+.card-violation-strip {
+  background: #450a0a;
+  border-top: 1px solid #dc2626;
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.violation-strip-tag {
+  color: #fca5a5;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.violation-strip-desc {
+  color: #fee2e2;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Red restricted filter chip */
+.chip.chip-danger {
+  background: rgba(220, 38, 38, 0.2);
+  border: 1px solid #ef4444;
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+.chip.chip-danger.active,
+.chip.chip-danger:hover {
+  background: #dc2626;
+  color: #ffffff;
 }
 
 .icon-btn.ai-btn {
@@ -1459,6 +1530,162 @@ body {
 
 .ai-details-list li {
   margin-bottom: 4px;
+}
+
+/* Identified Violators Spotlight inside AI error banner */
+.ai-violators-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.ai-violators-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-violators-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fecaca;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.3px;
+}
+
+.btn-filter-violators {
+  background: #dc2626 !important;
+  color: #fff !important;
+  border: 1px solid #ef4444 !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  padding: 4px 10px !important;
+  border-radius: 6px !important;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.4);
+}
+
+.btn-filter-violators:hover {
+  background: #b91c1c !important;
+  transform: translateY(-1px);
+}
+
+.ai-violators-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-violator-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1.5px solid #ef4444;
+  border-radius: 10px;
+  padding: 10px 14px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+
+.violator-thumb-wrapper {
+  position: relative;
+  width: 76px;
+  height: 64px;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 2px;
+  border: 1px solid #94a3b8;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.violator-thumb {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.violator-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.violator-title {
+  font-weight: 800;
+  font-size: 13px;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.violator-category-badge {
+  display: inline-block;
+  background: #b91c1c;
+  color: #fef2f2;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 4px;
+  width: fit-content;
+  letter-spacing: 0.3px;
+}
+
+.violator-desc {
+  font-size: 11px;
+  color: #fca5a5;
+  line-height: 1.35;
+}
+
+.violator-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.btn-violator-locate {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border: 1px solid #ef4444 !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  padding: 4px 10px !important;
+  border-radius: 6px !important;
+  cursor: pointer;
+}
+
+.btn-violator-locate:hover {
+  background: #b91c1c !important;
+}
+
+.btn-violator-view {
+  background: #1e293b !important;
+  color: #93c5fd !important;
+  border: 1px solid #3b82f6 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  padding: 4px 10px !important;
+  border-radius: 6px !important;
+  cursor: pointer;
+}
+
+.btn-violator-view:hover {
+  background: #3b82f6 !important;
+  color: #ffffff !important;
 }
 
 /* Missing API Key helper card */

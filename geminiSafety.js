@@ -79,8 +79,7 @@ const GeminiSafety = (() => {
 
   const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
   const ALLOWED_GROQ_MODELS = [
-    'qwen/qwen3.8-27b',
-    'meta-llama/llama-4-scout-17b-16e-instruct'
+    'qwen/qwen3.8-27b'
   ];
 
   const PROVIDERS = {
@@ -100,8 +99,7 @@ const GeminiSafety = (() => {
       name: 'Groq Cloud (Fast LPU Vision)',
       defaultModel: DEFAULT_GROQ_MODEL,
       models: [
-        { id: 'qwen/qwen3.8-27b', name: 'qwen/qwen3.8-27b (Default: Free Multimodal Vision)' },
-        { id: 'meta-llama/llama-4-scout-17b-16e-instruct', name: 'meta-llama/llama-4-scout-17b-16e-instruct (Preview Vision)' }
+        { id: 'qwen/qwen3.8-27b', name: 'qwen/qwen3.8-27b (Default: Free Multimodal Vision)' }
       ],
       keyHelpUrl: 'https://console.groq.com/keys',
       keyPlaceholder: 'gsk_...'
@@ -124,7 +122,8 @@ const GeminiSafety = (() => {
         'geminiModel',
         'groqApiKey',
         'groqModel',
-        'geminiAutoCheck'
+        'geminiAutoCheck',
+        'aiBatchSize'
       ], (data) => {
         const provider = (data.aiProvider === 'groq') ? 'groq' : 'gemini';
         let geminiModel = data.geminiModel;
@@ -142,6 +141,7 @@ const GeminiSafety = (() => {
 
         const activeApiKey = (provider === 'groq') ? (data.groqApiKey || '') : (data.geminiApiKey || '');
         const activeModel = (provider === 'groq') ? groqModel : geminiModel;
+        const aiBatchSize = data.aiBatchSize ? parseInt(data.aiBatchSize, 10) : 40;
 
         resolve({
           provider: provider,
@@ -151,7 +151,8 @@ const GeminiSafety = (() => {
           geminiModel: geminiModel,
           groqApiKey: data.groqApiKey || '',
           groqModel: groqModel,
-          autoCheck: data.geminiAutoCheck !== false
+          autoCheck: data.geminiAutoCheck !== false,
+          aiBatchSize: aiBatchSize
         });
       });
     });
@@ -187,6 +188,9 @@ const GeminiSafety = (() => {
       }
       if (config.autoCheck !== undefined) {
         updateData.geminiAutoCheck = config.autoCheck !== false;
+      }
+      if (config.aiBatchSize !== undefined) {
+        updateData.aiBatchSize = parseInt(config.aiBatchSize, 10);
       }
 
       chrome.storage.local.set(updateData, () => {
@@ -353,6 +357,21 @@ const GeminiSafety = (() => {
       };
     }
 
+    const parsedDetails = (Array.isArray(parsed.details) ? parsed.details : []).map(d => {
+      let tNum = (typeof d.tileNumber === 'number' && !isNaN(d.tileNumber)) ? d.tileNumber : null;
+      if (tNum === null && d.location) {
+        const m = String(d.location).match(/\d+/);
+        if (m) tNum = parseInt(m[0], 10);
+      }
+      return {
+        category: d.category || 'Restricted',
+        tileNumber: tNum,
+        location: d.location || (tNum ? `Tile #${tNum}` : 'Image'),
+        description: d.description || '',
+        confidence: d.confidence || 'high'
+      };
+    });
+
     return {
       success: true,
       provider: providerLabel,
@@ -361,7 +380,7 @@ const GeminiSafety = (() => {
       detectedCategories: Array.isArray(parsed.detectedCategories) ? parsed.detectedCategories : [],
       summary: parsed.summary || (parsed.isProhibited ? 'Restricted content detected in screenshot.' : 'No prohibited content detected.'),
       decision: parsed.decision || (parsed.isProhibited ? 'DO NOT WORK ON THIS WEBSITE' : 'SAFE TO PROCEED'),
-      details: Array.isArray(parsed.details) ? parsed.details : [],
+      details: parsedDetails,
       timestamp: new Date().toISOString()
     };
   }
@@ -429,7 +448,8 @@ VERDICT RULES:
   "details": [
     {
       "category": "Aircraft / Aerospace",
-      "location": "Tile description or image item number",
+      "tileNumber": 1,
+      "location": "Tile #1",
       "description": "Specific visual details (e.g. Military fighter jet with wing missiles visible)",
       "confidence": "high"
     }
@@ -453,6 +473,7 @@ Return ONLY valid JSON matching this schema:
   "details": [
     {
       "category": string,
+      "tileNumber": number,
       "location": string,
       "description": string,
       "confidence": "high" | "medium"
