@@ -520,7 +520,11 @@ class WebsiteCrawler {
         if (!contentType.includes('text/html')) continue;
 
         const html = await response.text();
-        const doc = parser.parseFromString(html, 'text/html');
+        // Strip scripts and inline event handlers to prevent CSP violations when parsing external HTML
+        const cleanHtml = html
+          .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+          .replace(/\s+on[a-zA-Z]+\s*=\s*(["'][^"']*["']|[^\s>]+)/gi, '');
+        const doc = parser.parseFromString(cleanHtml, 'text/html');
 
         const { newImages, discoveredLinks, pageTitle } = this.extractFromDocument(doc, nextUrl);
 

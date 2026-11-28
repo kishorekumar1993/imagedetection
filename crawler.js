@@ -419,8 +419,12 @@
       try {
         const text = noscripts[i].textContent || '';
         if (text.includes('<img') || text.includes('srcset')) {
+          // Strip scripts and inline handlers to prevent CSP execution warnings
+          const cleanText = text
+            .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+            .replace(/\s+on[a-zA-Z]+\s*=\s*(["'][^"']*["']|[^\s>]+)/gi, '');
           const parser = new DOMParser();
-          const doc = parser.parseFromString(text, 'text/html');
+          const doc = parser.parseFromString(cleanText, 'text/html');
           const nimgs = doc.querySelectorAll('img');
           for (let j = 0; j < nimgs.length; j++) {
             const nimg = nimgs[j];

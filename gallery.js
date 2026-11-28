@@ -557,7 +557,7 @@ function renderGalleryCards() {
         <div class="card-select-overlay">
           <input type="checkbox" class="custom-checkbox" ${isSelected ? 'checked' : ''} data-id="${img.id}">
         </div>
-        <img src="${img.url}" alt="${escapeHtml(img.alt || img.filename)}" loading="lazy" referrerpolicy="no-referrer">
+        <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.alt || img.filename)}" loading="lazy" referrerpolicy="no-referrer">
 
         <div class="card-hover-actions">
           <button class="action-circle-btn btn-card-ai" title="🤖 Test with Gemini AI (Policy Check)" data-index="${index}">
