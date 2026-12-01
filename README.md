@@ -121,6 +121,7 @@ When Gemini or Groq detects prohibited visual content (e.g., Aircraft/Fighter Je
 3. **`🔍 Filter to Restricted Only` & `🚨 Restricted (X)` Toolbar Chip**: Instantly filters the gallery down to only the violating image(s) with a single click.
 4. **`👁️ Inspect Fullscreen`**: Opens the violating image directly in the Lightbox viewer for full-resolution inspection.
 5. **Card Violation Strip**: Offending cards receive a persistent red bottom strip (`card-violation-strip`) showing `🚨 [CATEGORY]: [AI Description]`.
+6. **Smart Tool False-Positive Defense**: Normal construction, hardware, automotive, and hand tools (wrenches, screwdrivers, power drills, hammers, pliers, toolboxes, fasteners) are strictly classified as **SAFE** and protected from being falsely flagged under the *Weapons (Knife)* category.
 
 ---
 

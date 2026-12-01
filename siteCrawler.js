@@ -5,14 +5,16 @@
 
 class WebsiteCrawler {
   constructor(options = {}) {
-    this.maxPages = options.maxPages || 20;
-    this.concurrency = options.concurrency || 3;
-    this.timeoutMs = options.timeoutMs || 6000;
+    this.maxPages = options.maxPages !== undefined ? options.maxPages : 0; // 0 = All Pages (up to safety cap 1000)
+    this.effectiveMaxPages = (this.maxPages === 0 || this.maxPages === 'all') ? 1000 : parseInt(this.maxPages, 10) || 100;
+    this.concurrency = options.concurrency || 5;
+    this.timeoutMs = options.timeoutMs || 8000;
     this.onProgress = options.onProgress || (() => {});
     this.onPageDiscovered = options.onPageDiscovered || (() => {});
     this.onImageFound = options.onImageFound || (() => {});
     
     this.visitedUrls = new Set();
+    this.queuedUrls = new Set();
     this.queue = [];
     this.imagesMap = new Map();
     this.dedupKeysMap = new Map();
@@ -21,7 +23,17 @@ class WebsiteCrawler {
     this.abortController = null;
     this.activeWorkers = 0;
     this.baseOrigin = '';
+    this.baseHostNorm = '';
     this.startUrl = '';
+  }
+
+  setMaxPages(limit) {
+    this.maxPages = limit;
+    this.effectiveMaxPages = (limit === 0 || limit === 'all') ? 1000 : (parseInt(limit, 10) || 100);
+  }
+
+  getImages() {
+    return Array.from(new Map(Array.from(this.dedupKeysMap.values()).map(x => [x.id, x])).values());
   }
 
   // Regex patterns to filter out logos, labels, badges, social media (LinkedIn, FB), icons, and tracking pixels
@@ -174,8 +186,11 @@ class WebsiteCrawler {
     try {
       const parsed = new URL(trimmed, base);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-      // Strip hash fragments
+      // Strip hash fragments and common tracking query params
       parsed.hash = '';
+      ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid'].forEach(p => {
+        parsed.searchParams.delete(p);
+      });
       return parsed.href;
     } catch (e) {
       return null;
@@ -185,7 +200,8 @@ class WebsiteCrawler {
   isSameOrigin(urlStr) {
     try {
       const parsed = new URL(urlStr);
-      return parsed.origin === this.baseOrigin;
+      const normHost = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      return normHost === this.baseHostNorm;
     } catch (e) {
       return false;
     }
@@ -193,7 +209,7 @@ class WebsiteCrawler {
 
   shouldCrawlLink(urlStr) {
     if (!urlStr) return false;
-    if (this.visitedUrls.has(urlStr) || this.queue.includes(urlStr)) return false;
+    if (this.visitedUrls.has(urlStr) || this.queuedUrls.has(urlStr)) return false;
     if (!this.isSameOrigin(urlStr)) return false;
     if (WebsiteCrawler.IGNORE_EXTENSIONS.test(urlStr.split('?')[0])) return false;
     
@@ -202,6 +218,13 @@ class WebsiteCrawler {
     if (lower.includes('/logout') || lower.includes('/login') || lower.includes('/signin') || lower.includes('/signup') || lower.includes('/cart') || lower.includes('/checkout')) {
       return false;
     }
+    return true;
+  }
+
+  enqueueUrl(urlStr) {
+    if (!urlStr || !this.shouldCrawlLink(urlStr)) return false;
+    this.queuedUrls.add(urlStr);
+    this.queue.push(urlStr);
     return true;
   }
 
@@ -378,7 +401,117 @@ class WebsiteCrawler {
       }
     }
 
-    // 2. Extract background images from visual containers
+    // Helper to register any discovered image URL with 2-tier deduplication
+    const registerDiscoveredImage = (rawUrl, type, alt = '', w = 0, h = 0) => {
+      const absUrl = this.normalizeUrl(rawUrl, pageUrl);
+      if (!absUrl || this.isBlockedImage(absUrl, alt, w, h)) return;
+
+      const dedupKey = this.getDeduplicationKey(absUrl);
+      if (this.dedupKeysMap.has(dedupKey)) {
+        const existing = this.dedupKeysMap.get(dedupKey);
+        const curScore = this.getResolutionScore(absUrl, w, h);
+        const exScore = this.getResolutionScore(existing.url, existing.width, existing.height);
+        if (curScore > exScore) {
+          existing.url = absUrl;
+          existing.width = w || existing.width;
+          existing.height = h || existing.height;
+          existing.format = this.getImageExtension(absUrl);
+          existing.pageUrl = pageUrl;
+        }
+        return;
+      }
+
+      const ext = this.getImageExtension(absUrl);
+      const fname = this.getFilename(absUrl, alt || `img_${this.imagesMap.size + 1}`);
+      const coreName = this.getCoreFilenameKey(absUrl, fname);
+      if (coreName && this.coreNamesMap.has(coreName)) {
+        const existing = this.coreNamesMap.get(coreName);
+        const curScore = this.getResolutionScore(absUrl, w, h);
+        const exScore = this.getResolutionScore(existing.url, existing.width, existing.height);
+        if (curScore > exScore) {
+          existing.url = absUrl;
+          existing.width = w || existing.width;
+          existing.height = h || existing.height;
+          existing.format = ext;
+          existing.filename = fname;
+          existing.pageUrl = pageUrl;
+        }
+        return;
+      }
+
+      if (this.imagesMap.has(absUrl)) return;
+
+      const item = {
+        id: 'img_' + Math.random().toString(36).substring(2, 9),
+        url: absUrl,
+        type: type,
+        format: ext,
+        filename: fname,
+        alt: alt || fname,
+        width: w,
+        height: h,
+        pageUrl: pageUrl,
+        pageTitle: pageTitle
+      };
+      this.imagesMap.set(absUrl, item);
+      this.dedupKeysMap.set(dedupKey, item);
+      if (coreName) {
+        this.coreNamesMap.set(coreName, item);
+      }
+      newImages.push(item);
+    };
+
+    // 2. Extract <picture> <source> elements (modern responsive banners/industry hero images)
+    const pictureSources = doc.querySelectorAll('picture source, source[type^="image/"]');
+    for (let i = 0; i < pictureSources.length; i++) {
+      const sEl = pictureSources[i];
+      const srcset = sEl.getAttribute('srcset') || sEl.getAttribute('data-srcset');
+      if (srcset) {
+        const best = this.getBestCandidateFromSrcset(srcset);
+        if (best) registerDiscoveredImage(best, 'picture-source');
+      } else {
+        const src = sEl.getAttribute('src') || sEl.getAttribute('data-src');
+        if (src) registerDiscoveredImage(src, 'picture-source');
+      }
+    }
+
+    // 3. Extract <noscript> lazy-loaded images
+    const noscripts = doc.querySelectorAll('noscript');
+    for (let i = 0; i < noscripts.length; i++) {
+      try {
+        const text = noscripts[i].textContent || '';
+        if (text.includes('<img') || text.includes('srcset')) {
+          const cleanText = text
+            .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+            .replace(/\s+on[a-zA-Z]+\s*=\s*(["'][^"']*["']|[^\s>]+)/gi, '');
+          const nDoc = new DOMParser().parseFromString(cleanText, 'text/html');
+          nDoc.querySelectorAll('img').forEach(nimg => {
+            const nsrcset = nimg.getAttribute('srcset');
+            if (nsrcset) {
+              const best = this.getBestCandidateFromSrcset(nsrcset);
+              if (best) registerDiscoveredImage(best, 'noscript-srcset', nimg.getAttribute('alt') || '');
+            }
+            const nsrc = nimg.getAttribute('src');
+            if (nsrc) registerDiscoveredImage(nsrc, 'noscript-img', nimg.getAttribute('alt') || '');
+          });
+        }
+      } catch (e) {}
+    }
+
+    // 4. Extract data-bg / data-background attributes
+    const dataBgs = doc.querySelectorAll('[data-bg], [data-background], [data-bg-image], [data-bg-url], [data-background-image]');
+    for (let i = 0; i < dataBgs.length; i++) {
+      const el = dataBgs[i];
+      const bgVal = el.getAttribute('data-bg') || el.getAttribute('data-background') || el.getAttribute('data-bg-image') || el.getAttribute('data-bg-url') || el.getAttribute('data-background-image');
+      if (bgVal) {
+        const clean = bgVal.replace(/^url\((['"]?)/, '').replace(/(['"]?)\)$/, '').trim();
+        if (clean && !clean.startsWith('data:image/svg')) {
+          registerDiscoveredImage(clean, 'data-bg');
+        }
+      }
+    }
+
+    // 5. Extract background images from inline style containers
     const bgTargets = doc.querySelectorAll('[style*="background"], header, section, article, main, .hero, .banner, .gallery, .slider');
     for (let i = 0; i < bgTargets.length; i++) {
       const style = bgTargets[i].getAttribute('style') || '';
@@ -386,37 +519,54 @@ class WebsiteCrawler {
       if (matches) {
         for (const m of matches) {
           const clean = m.replace(/^url\((['"]?)/, '').replace(/(['"]?)\)$/, '').trim();
-          const absUrl = this.normalizeUrl(clean, pageUrl);
-          if (absUrl && !absUrl.startsWith('data:image/svg') && !this.isBlockedImage(absUrl)) {
-            const dedupKey = this.getDeduplicationKey(absUrl);
-            if (this.dedupKeysMap.has(dedupKey) || this.imagesMap.has(absUrl)) continue;
-
-            const item = {
-              id: 'img_' + Math.random().toString(36).substring(2, 9),
-              url: absUrl,
-              type: 'background',
-              format: this.getImageExtension(absUrl),
-              filename: this.getFilename(absUrl, `bg_${this.imagesMap.size + 1}`),
-              alt: 'Background image',
-              width: 0,
-              height: 0,
-              pageUrl: pageUrl,
-              pageTitle: pageTitle
-            };
-            this.imagesMap.set(absUrl, item);
-            this.dedupKeysMap.set(dedupKey, item);
-            newImages.push(item);
+          if (clean && !clean.startsWith('data:image/svg')) {
+            registerDiscoveredImage(clean, 'background', 'Background image');
           }
         }
       }
     }
 
-    // 3. Extract internal links for deep crawling
+    // 6. Extract <video poster> & OpenGraph hero image
+    doc.querySelectorAll('video[poster]').forEach(v => {
+      const poster = v.getAttribute('poster');
+      if (poster) registerDiscoveredImage(poster, 'video-poster');
+    });
+    const ogHero = doc.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+    if (ogHero) {
+      const heroUrl = ogHero.getAttribute('content');
+      if (heroUrl) registerDiscoveredImage(heroUrl, 'meta-hero');
+    }
+
+    // 7. Extract JSON-LD schema images
+    doc.querySelectorAll('script[type="application/ld+json"]').forEach(sc => {
+      try {
+        const json = JSON.parse(sc.textContent || '{}');
+        const scanObj = (obj) => {
+          if (!obj) return;
+          if (typeof obj === 'string' && /^https?:\/\//i.test(obj) && /\.(jpg|jpeg|png|webp|avif)/i.test(obj)) {
+            registerDiscoveredImage(obj, 'schema-image');
+          } else if (Array.isArray(obj)) {
+            obj.forEach(scanObj);
+          } else if (typeof obj === 'object') {
+            if (obj.image) scanObj(obj.image);
+            if (obj.contentUrl) scanObj(obj.contentUrl);
+            if (obj.thumbnailUrl) scanObj(obj.thumbnailUrl);
+          }
+        };
+        scanObj(json);
+      } catch (e) {}
+    });
+
+    // 8. Extract internal links for deep crawling & direct image links
     const anchors = doc.querySelectorAll('a[href]');
     for (let i = 0; i < anchors.length; i++) {
       const href = anchors[i].getAttribute('href');
       const absUrl = this.normalizeUrl(href, pageUrl);
-      if (this.shouldCrawlLink(absUrl)) {
+      if (!absUrl) continue;
+      const ext = this.getImageExtension(absUrl);
+      if (['jpg', 'jpeg', 'png', 'webp', 'avif'].includes(ext)) {
+        registerDiscoveredImage(absUrl, 'link-image', anchors[i].textContent?.trim() || '');
+      } else if (this.shouldCrawlLink(absUrl)) {
         discoveredLinks.push(absUrl);
       }
     }
@@ -425,12 +575,68 @@ class WebsiteCrawler {
   }
 
   /**
+   * Discovers URLs from sitemap.xml / sitemap_index.xml / robots.txt so hidden/JS-menu pages (e.g., Industry) are crawled
+   */
+  async discoverSitemapLinks() {
+    const candidates = [
+      `${this.baseOrigin}/sitemap.xml`,
+      `${this.baseOrigin}/sitemap_index.xml`,
+      `${this.baseOrigin}/wp-sitemap.xml`
+    ];
+
+    try {
+      const robotsResp = await fetch(`${this.baseOrigin}/robots.txt`, {
+        signal: AbortSignal.timeout(2500)
+      });
+      if (robotsResp.ok) {
+        const txt = await robotsResp.text();
+        const matches = txt.match(/^Sitemap:\s*(.+)$/gim) || [];
+        matches.forEach(line => {
+          const url = line.replace(/^Sitemap:\s*/i, '').trim();
+          if (url && !candidates.includes(url)) candidates.unshift(url);
+        });
+      }
+    } catch (e) {}
+
+    const parseXmlUrls = async (xmlUrl, depth = 0) => {
+      if (depth > 1) return;
+      try {
+        const resp = await fetch(xmlUrl, { signal: AbortSignal.timeout(3500) });
+        if (!resp.ok) return;
+        const xmlText = await resp.text();
+        if (!xmlText || !xmlText.includes('<loc>')) return;
+
+        const locs = [];
+        const locRegex = /<loc>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*<\/loc>/gi;
+        let m;
+        while ((m = locRegex.exec(xmlText)) !== null) {
+          if (m[1]) locs.push(m[1].trim());
+        }
+
+        const isIndex = /<sitemapindex/i.test(xmlText);
+        if (isIndex && depth === 0) {
+          await Promise.all(locs.slice(0, 8).map(sub => parseXmlUrls(sub, 1)));
+        } else {
+          for (const u of locs) {
+            const norm = this.normalizeUrl(u, this.baseOrigin);
+            if (norm) this.enqueueUrl(norm);
+          }
+        }
+      } catch (e) {}
+    };
+
+    await Promise.all(candidates.slice(0, 4).map(u => parseXmlUrls(u, 0)));
+  }
+
+  /**
    * Starts crawling the website starting from startUrl
    */
-  async start(startUrl, initialImages = []) {
+  async start(startUrl, initialImages = [], seedLinks = []) {
     this.startUrl = startUrl;
     try {
-      this.baseOrigin = new URL(startUrl).origin;
+      const parsedStart = new URL(startUrl);
+      this.baseOrigin = parsedStart.origin;
+      this.baseHostNorm = parsedStart.hostname.toLowerCase().replace(/^www\./, '');
     } catch (e) {
       console.error('Invalid start URL for website crawl:', startUrl);
       return [];
@@ -439,10 +645,25 @@ class WebsiteCrawler {
     this.isCrawling = true;
     this.abortController = new AbortController();
     this.visitedUrls.clear();
-    this.queue = [startUrl];
+    this.queuedUrls.clear();
+    this.queue = [];
+    this.activeWorkers = 0;
     this.imagesMap.clear();
     this.dedupKeysMap.clear();
     this.coreNamesMap.clear();
+
+    // Queue startUrl, homepage root, and all live-DOM seedLinks (captures JS-rendered menus like Industry)
+    const normStart = this.normalizeUrl(startUrl, startUrl);
+    if (normStart) this.enqueueUrl(normStart);
+    const normRoot = this.normalizeUrl(this.baseOrigin + '/', this.baseOrigin);
+    if (normRoot) this.enqueueUrl(normRoot);
+
+    if (Array.isArray(seedLinks)) {
+      for (const link of seedLinks) {
+        const norm = this.normalizeUrl(link, startUrl);
+        if (norm) this.enqueueUrl(norm);
+      }
+    }
 
     // Populate initial images if already crawled from active tab with multi-tier deduplication
     if (initialImages && initialImages.length > 0) {
@@ -461,10 +682,13 @@ class WebsiteCrawler {
     this.onProgress({
       visitedCount: 0,
       queueLength: this.queue.length,
-      currentUrl: startUrl,
+      currentUrl: 'Discovering site pages & sitemap...',
       totalImagesFound: this.dedupKeysMap.size,
       status: 'started'
     });
+
+    // Discover pages from sitemap.xml in case menus are JS-only or deep
+    await this.discoverSitemapLinks();
 
     // Run concurrent worker pool
     const workers = [];
@@ -483,29 +707,38 @@ class WebsiteCrawler {
       status: 'finished'
     });
 
-    return Array.from(new Map(Array.from(this.dedupKeysMap.values()).map(x => [x.id, x])).values());
+    return this.getImages();
   }
 
   async workerLoop() {
     const parser = new DOMParser();
 
-    while (this.isCrawling && this.queue.length > 0 && this.visitedUrls.size < this.maxPages) {
+    while (this.isCrawling && this.visitedUrls.size < this.effectiveMaxPages) {
+      if (this.queue.length === 0) {
+        if (this.activeWorkers === 0) break;
+        await new Promise(r => setTimeout(r, 120));
+        continue;
+      }
+
       const nextUrl = this.queue.shift();
       if (!nextUrl || this.visitedUrls.has(nextUrl)) continue;
 
       this.visitedUrls.add(nextUrl);
+      this.activeWorkers++;
 
       this.onProgress({
         visitedCount: this.visitedUrls.size,
         queueLength: this.queue.length,
         currentUrl: nextUrl,
-        totalImagesFound: this.imagesMap.size,
+        totalImagesFound: this.dedupKeysMap.size,
         status: 'crawling'
       });
 
       try {
         const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
-        const combinedSignal = this.abortController?.signal;
+        const combinedSignal = (typeof AbortSignal.any === 'function' && this.abortController?.signal)
+          ? AbortSignal.any([this.abortController.signal, timeoutSignal])
+          : (this.abortController?.signal || timeoutSignal);
 
         const response = await fetch(nextUrl, {
           signal: combinedSignal,
@@ -528,28 +761,28 @@ class WebsiteCrawler {
 
         const { newImages, discoveredLinks, pageTitle } = this.extractFromDocument(doc, nextUrl);
 
+        // Add newly discovered same-origin links to the queue (up to generous queue cap)
+        for (const link of discoveredLinks) {
+          if (this.queue.length + this.visitedUrls.size < this.effectiveMaxPages * 3) {
+            this.enqueueUrl(link);
+          }
+        }
+
         // Notify page discovery
         this.onPageDiscovered({
           url: nextUrl,
           title: pageTitle,
           newImagesCount: newImages.length,
-          totalImages: this.imagesMap.size
+          totalImages: this.dedupKeysMap.size
         });
 
-        // Add newly discovered same-origin links to the queue (if under maxPages cap)
-        for (const link of discoveredLinks) {
-          if (this.queue.length + this.visitedUrls.size < this.maxPages * 2) {
-            if (this.shouldCrawlLink(link)) {
-              this.queue.push(link);
-            }
-          }
-        }
-
       } catch (err) {
-        if (err.name === 'AbortError') {
+        if (err.name === 'AbortError' && !this.isCrawling) {
           break;
         }
         console.warn(`Could not fetch subpage ${nextUrl}:`, err.message);
+      } finally {
+        this.activeWorkers--;
       }
     }
   }

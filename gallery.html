@@ -95,13 +95,14 @@
         <span class="site-crawl-url" id="siteCrawlCurrentUrl">https://...</span>
       </div>
       <div class="site-crawl-controls">
-        <span class="site-crawl-badge" id="siteCrawlStatsBadge">0 / 25 pages • 0 images</span>
+        <span class="site-crawl-badge" id="siteCrawlStatsBadge">0 pages • 0 images</span>
         <label for="crawlMaxPagesSelect">Limit:</label>
         <select id="crawlMaxPagesSelect" class="select-dropdown-small">
-          <option value="10">10 Pages</option>
-          <option value="25" selected>25 Pages</option>
+          <option value="0" selected>All Pages (Unlimited)</option>
+          <option value="25">25 Pages</option>
           <option value="50">50 Pages</option>
           <option value="100">100 Pages</option>
+          <option value="250">250 Pages</option>
         </select>
         <button id="btnStopSiteCrawl" class="btn btn-danger-small">⏹️ Stop Crawl</button>
       </div>

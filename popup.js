@@ -22,8 +22,8 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function startEntireSiteCrawlFromPopup() {
-  await chrome.storage.local.set({ autoRunSiteCrawl: true, siteCrawlMaxPages: 25 });
-  chrome.tabs.create({ url: chrome.runtime.getURL('gallery.html?action=crawlSite&maxPages=25') });
+  await chrome.storage.local.set({ autoRunSiteCrawl: true, siteCrawlMaxPages: 0 });
+  chrome.tabs.create({ url: chrome.runtime.getURL('gallery.html?action=crawlSite&maxPages=0') });
 }
 
 async function initPopup() {

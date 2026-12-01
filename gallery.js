@@ -37,9 +37,10 @@ async function checkAutoTrigger() {
   
   if (urlParams.get('action') === 'crawlSite' || data.autoRunSiteCrawl) {
     await chrome.storage.local.remove('autoRunSiteCrawl');
-    const maxP = parseInt(urlParams.get('maxPages') || data.siteCrawlMaxPages || 25, 10);
+    const paramMax = urlParams.get('maxPages');
+    const maxP = paramMax !== null ? parseInt(paramMax, 10) : (data.siteCrawlMaxPages !== undefined ? parseInt(data.siteCrawlMaxPages, 10) : 0);
     setTimeout(() => {
-      startEntireSiteCrawl(maxP);
+      startEntireSiteCrawl(isNaN(maxP) ? 0 : maxP);
     }, 300);
     return;
   }
@@ -237,6 +238,7 @@ async function loadCrawledData() {
       pageMetadata.url = data.lastCrawl.url || '';
       pageMetadata.title = data.lastCrawl.title || 'Webpage';
       pageMetadata.tabId = data.lastTabId || null;
+      pageMetadata.pageLinks = data.lastCrawl.pageLinks || [];
 
       updateHeaderInfo();
       updateFilterCounts();
@@ -1459,38 +1461,71 @@ async function startEntireSiteCrawl(maxPagesCap) {
   const selectLimit = document.getElementById('crawlMaxPagesSelect');
   const btnCrawl = document.getElementById('btnCrawlEntireSite');
 
-  const maxPages = maxPagesCap || parseInt(selectLimit.value, 10) || 25;
-  selectLimit.value = String(maxPages);
+  const maxPages = (maxPagesCap !== undefined && maxPagesCap !== null && !isNaN(maxPagesCap))
+    ? parseInt(maxPagesCap, 10)
+    : (selectLimit && selectLimit.value !== '' ? parseInt(selectLimit.value, 10) : 0);
+  if (selectLimit) selectLimit.value = String(maxPages);
+
+  const isUnlimited = maxPages === 0;
+  const limitLabel = isUnlimited ? 'All' : String(maxPages);
+
+  // Allow changing limit dynamically during an active crawl
+  if (selectLimit && !selectLimit.dataset.boundCrawlListener) {
+    selectLimit.dataset.boundCrawlListener = 'true';
+    selectLimit.addEventListener('change', () => {
+      const newLimit = parseInt(selectLimit.value, 10);
+      if (websiteCrawlerInstance && typeof websiteCrawlerInstance.setMaxPages === 'function') {
+        websiteCrawlerInstance.setMaxPages(isNaN(newLimit) ? 0 : newLimit);
+      }
+    });
+  }
 
   banner.style.display = 'flex';
   btnCrawl.disabled = true;
   btnCrawl.style.opacity = '0.6';
-  titleEl.textContent = `Deep crawling website pages (up to ${maxPages} pages)...`;
-  badgeEl.textContent = `0 / ${maxPages} pages • ${allImages.length} images`;
+  titleEl.textContent = isUnlimited
+    ? 'Deep crawling ALL website pages (including Industry & subpages)...'
+    : `Deep crawling website pages (up to ${maxPages} pages)...`;
+  badgeEl.textContent = isUnlimited
+    ? `0 pages • ${allImages.length} images`
+    : `0 / ${maxPages} pages • ${allImages.length} images`;
   fillEl.style.width = '2%';
 
   websiteCrawlerInstance = new WebsiteCrawler({
     maxPages: maxPages,
-    concurrency: 3,
-    timeoutMs: 6000,
+    concurrency: 5,
+    timeoutMs: 8000,
     onProgress: (p) => {
-      const pct = Math.min(100, Math.round((p.visitedCount / maxPages) * 100));
-      fillEl.style.width = `${Math.max(4, pct)}%`;
-      badgeEl.textContent = `${p.visitedCount} / ${maxPages} pages • ${p.totalImagesFound} images`;
+      const curLimit = websiteCrawlerInstance.maxPages;
+      const curUnlimited = curLimit === 0;
+      const pct = curUnlimited
+        ? Math.min(95, Math.round((p.visitedCount / Math.max(1, p.visitedCount + p.queueLength)) * 100))
+        : Math.min(100, Math.round((p.visitedCount / Math.max(1, curLimit)) * 100));
+      fillEl.style.width = `${p.status === 'finished' ? 100 : Math.max(4, pct)}%`;
+      badgeEl.textContent = curUnlimited
+        ? `${p.visitedCount} pages (${p.queueLength} queued) • ${p.totalImagesFound} images`
+        : `${p.visitedCount} / ${curLimit} pages • ${p.totalImagesFound} images`;
       urlEl.textContent = p.currentUrl ? p.currentUrl.substring(0, 70) : '';
       if (p.status === 'finished') {
-        titleEl.textContent = `✅ Website crawl complete! Visited ${p.visitedCount} subpages.`;
+        titleEl.textContent = `✅ Website crawl complete! Visited ${p.visitedCount} pages.`;
       }
     },
-    onPageDiscovered: (info) => {
+    onPageDiscovered: () => {
       // Live streaming of discovered images into the active gallery
+      if (websiteCrawlerInstance && typeof websiteCrawlerInstance.getImages === 'function') {
+        allImages = deduplicateImages(websiteCrawlerInstance.getImages());
+      }
       updateFilterCounts();
       applyFilters();
     }
   });
 
   try {
-    const crawledImages = await websiteCrawlerInstance.start(pageMetadata.url, allImages);
+    const crawledImages = await websiteCrawlerInstance.start(
+      pageMetadata.url,
+      allImages,
+      pageMetadata.pageLinks || []
+    );
     rawCrawledCount = crawledImages.length;
     allImages = deduplicateImages(crawledImages);
     updateFilterCounts();
@@ -1502,7 +1537,8 @@ async function startEntireSiteCrawl(maxPagesCap) {
         url: pageMetadata.url,
         title: pageMetadata.title + ' (Complete Website Crawled)',
         count: allImages.length,
-        images: allImages
+        images: allImages,
+        pageLinks: pageMetadata.pageLinks || []
       }
     });
 

@@ -501,7 +501,9 @@
       } catch (e) {}
     }
 
-    // 7. Content links (<a> pointing to full-size photos)
+    // 7. Content links (<a> pointing to full-size photos) & Same-site page links for deep crawl seeding
+    const pageLinksSet = new Set();
+    const baseHostNorm = window.location.hostname.toLowerCase().replace(/^www\./, '');
     const links = document.querySelectorAll('a[href]');
     for (let i = 0; i < links.length; i++) {
       const a = links[i];
@@ -510,11 +512,23 @@
         const ext = getFileExtension(href);
         if (['jpg', 'jpeg', 'png', 'webp', 'avif'].includes(ext)) {
           addImage({ url: href, type: 'link-image', alt: a.textContent?.trim() || '' });
+        } else {
+          try {
+            const trimmed = href.trim();
+            if (trimmed && !trimmed.startsWith('javascript:') && !trimmed.startsWith('mailto:') && !trimmed.startsWith('tel:') && !trimmed.startsWith('#')) {
+              const absPageUrl = new URL(trimmed, window.location.href);
+              if ((absPageUrl.protocol === 'http:' || absPageUrl.protocol === 'https:') &&
+                  absPageUrl.hostname.toLowerCase().replace(/^www\./, '') === baseHostNorm) {
+                absPageUrl.hash = '';
+                pageLinksSet.add(absPageUrl.href);
+              }
+            }
+          } catch (e) {}
         }
       }
     }
 
-    // 5. OpenGraph Hero Image
+    // 8. OpenGraph Hero Image
     const ogHero = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
     if (ogHero) {
       const heroUrl = ogHero.getAttribute('content');
@@ -530,7 +544,8 @@
       title: document.title || 'Webpage',
       count: uniqueImages.length,
       scanTimeMs: elapsed,
-      images: uniqueImages
+      images: uniqueImages,
+      pageLinks: Array.from(pageLinksSet)
     };
   }
 

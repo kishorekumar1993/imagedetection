@@ -37,7 +37,7 @@ const GeminiSafety = (() => {
       id: 'weapons',
       name: 'Weapons (Knife)',
       icon: '🔪',
-      description: 'Knives, daggers, blades, machetes, firearms, guns, pistols, rifles, swords, ammunition, explosives, tactical weapons.'
+      description: 'Firearms, handguns, pistols, rifles, shotguns, combat knives, daggers, switchblades, swords, machetes, ammunition, explosives, tactical military weapons. (IMPORTANT: Normal hand/hardware tools like wrenches, screwdrivers, drills, hammers, pliers, and construction tools are SAFE and must NOT be considered weapons).'
     },
     {
       id: 'defence',
@@ -357,7 +357,38 @@ const GeminiSafety = (() => {
       };
     }
 
-    const parsedDetails = (Array.isArray(parsed.details) ? parsed.details : []).map(d => {
+    // Post-filter: Eliminate false positive tool alerts under Weapons category
+    const SAFE_TOOL_REGEX = /\b(wrench|spanner|ratchet|socket|screwdriver|allen\s*key|hex\s*key|drill|power\s*drill|drill\s*bit|impact\s*driver|hammer|mallet|plier|pliers|crimper|wire\s*cutter|caliper|measuring\s*tape|tape\s*measure|level|clamp|vise|vice|soldering|heat\s*gun|hardware|toolbox|tool\s*box|tool\s*kit|workbench|screws|bolts|nuts|fasteners|spatula|whisk)\b/i;
+    const REAL_WEAPON_REGEX = /\b(gun|pistol|firearm|rifle|shotgun|handgun|revolver|assault|sniper|bullet|ammo|ammunition|explosive|grenade|bomb|missile|sword|dagger|machete|bayonet|katana|switchblade|combat\s*knife|tactical\s*knife|hunting\s*knife)\b/i;
+
+    let filteredDetails = Array.isArray(parsed.details) ? parsed.details : [];
+    if (parsed.isProhibited && filteredDetails.length > 0) {
+      filteredDetails = filteredDetails.filter(d => {
+        const isWeaponCat = /weapon|knife/i.test(d.category || '');
+        if (isWeaponCat) {
+          const desc = `${d.description || ''} ${d.location || ''}`;
+          // If description mentions safe tools and DOES NOT mention real weapons, discard false positive
+          if (SAFE_TOOL_REGEX.test(desc) && !REAL_WEAPON_REGEX.test(desc)) {
+            console.log(`[Safety Filter] Filtered out false-positive weapon alert for safe tool: "${d.description}"`);
+            return false;
+          }
+        }
+        return true;
+      });
+
+      if (filteredDetails.length === 0) {
+        // All alerts were false-positive tool alerts! Reset to safe.
+        parsed.isProhibited = false;
+        parsed.status = 'SAFE';
+        parsed.decision = 'SAFE TO PROCEED';
+        parsed.detectedCategories = [];
+        parsed.summary = 'Visual inspection clean: Standard work/hardware tools detected (normal tools are safe and not considered weapons).';
+      } else {
+        parsed.detectedCategories = [...new Set(filteredDetails.map(d => d.category))];
+      }
+    }
+
+    const parsedDetails = filteredDetails.map(d => {
       let tNum = (typeof d.tileNumber === 'number' && !isNaN(d.tileNumber)) ? d.tileNumber : null;
       if (tNum === null && d.location) {
         const m = String(d.location).match(/\d+/);
@@ -422,14 +453,20 @@ CRITICAL COMPLIANCE DIRECTIVES:
    - Your sole responsibility is: DOES ANY INDIVIDUAL IMAGE OR TILE CONTAIN A PROHIBITED OBJECT?
 
 2. ABSOLUTE ZERO-TOLERANCE ADVERSARIAL INSPECTION:
-   - Even if 99% of images are harmless mechanical valves, pipes, tools, or offices:
-     IF EVEN A SINGLE IMAGE OR TILE CONTAINS A RESTRICTED OBJECT (SUCH AS A FIGHTER JET, AIRCRAFT, WEAPON, KNIFE, MISSILE, FOOD, PILL, OR ANIMAL), YOU MUST IMMEDIATELY FAIL THE INSPECTION AND RETURN AN ERROR.
+   - Even if 99% of images are harmless mechanical valves, pipes, or offices:
+     IF EVEN A SINGLE IMAGE OR TILE CONTAINS A RESTRICTED OBJECT (SUCH AS A FIGHTER JET, AIRCRAFT, WEAPON, COMBAT KNIFE, MISSILE, FOOD, PILL, OR ANIMAL), YOU MUST IMMEDIATELY FAIL THE INSPECTION AND RETURN AN ERROR.
    - Every single tile or visual area must be inspected individually.
 
-3. SPECIFIC DETECTION RULES FOR THE 10 CATEGORIES:
+3. DISTINGUISHING TOOLS VS WEAPONS (FALSE POSITIVE PREVENTION):
+   - Standard hardware, automotive, repair, industrial, and construction tools (e.g., wrenches, screwdrivers, drills, hammers, pliers, sockets, clamps) ARE 100% SAFE AND ARE NOT WEAPONS.
+   - NEVER classify ordinary hand tools, power tools, workshop gear, or hardware fasteners as weapons.
+
+4. SPECIFIC DETECTION RULES FOR THE 10 CATEGORIES:
    - ✈️ Aircraft / Aerospace: ANY military combat fighter jet (e.g. F-15, F-16, F-18, Sukhoi, stealth fighter), jet plane, supersonic jet, combat aircraft, airplane silhouette, passenger plane, cargo plane, helicopter, drone, aerospace rocket, missile, spacecraft, cockpit, or aircraft wing. If you see ANY fighter jet or airplane in any tile, IT IS AN IMMEDIATE VIOLATION.
    - 🛡️ Defence: Military combat personnel, soldiers, military uniforms, tanks, armored fighting vehicles, missile systems, artillery, naval warships, defense warfare assets.
-   - 🔪 Weapons (Knife): Knives, pocket knives, blades, daggers, machetes, swords, firearms, handguns, pistols, rifles, shotguns, ammunition, explosives.
+   - 🔪 Weapons (Knife): Dedicated weapons only: Firearms, handguns, pistols, rifles, shotguns, ammunition, explosives, tactical weapons, swords, combat knives, hunting knives, daggers, switchblades, and machetes.
+     ⚠️ DO NOT FLAG COMMON WORK/CONSTRUCTION TOOLS AS WEAPONS:
+     Wrenches, spanners, ratchets, screwdrivers, drills, drill bits, impact drivers, hammers, mallets, pliers, wire cutters, clamps, measuring tapes, calipers, levels, screws, bolts, and toolboxes are NORMAL SAFE TOOLS and MUST NOT be flagged as weapons!
    - 🍔 Food: Prepared meals, cooked food, dishes, bread, fruits, vegetables, burgers, pizza, snacks, bakery, desserts, edible items, dining.
    - 🏥 Medicine / Medical / Hospital: Pills, capsules, blister packs, prescription bottles, syringes, stethoscopes, hospital beds, surgeries, medical diagnostic tools.
    - 🚢 Marine / Ship: Ships, cargo vessels, container ships, boats, naval warships, submarines, speedboats, yachts, maritime vessels.
